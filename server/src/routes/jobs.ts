@@ -38,12 +38,18 @@ async function handleLiveFeedQuery(req: Request, res: Response): Promise<void> {
       typeof req.query.workMode === 'string' ? req.query.workMode.trim().toLowerCase() : 'all';
     const search = typeof req.query.search === 'string' ? req.query.search.trim().toLowerCase() : '';
     const hideIneligible = req.query.hideIneligible === 'true';
+    const focusTop10 = req.query.focusTop10 === 'true';
+    const watchlistOnly = req.query.watchlistOnly === 'true';
     const sort =
-      req.query.sort === 'expiring_soon' || req.query.sort === 'match'
-        ? (req.query.sort as 'expiring_soon' | 'match')
-        : 'newest';
-    const page = Math.max(1, parseInt(String(req.query.page || '1'), 10) || 1);
-    const limit = Math.min(100, Math.max(1, parseInt(String(req.query.limit || '50'), 10) || 50));
+      req.query.sort === 'expiring_soon' || req.query.sort === 'match' || req.query.sort === 'priority'
+        ? (req.query.sort as 'expiring_soon' | 'match' | 'priority')
+        : focusTop10
+          ? 'priority'
+          : 'newest';
+    const page = focusTop10 ? 1 : Math.max(1, parseInt(String(req.query.page || '1'), 10) || 1);
+    const limit = focusTop10
+      ? 10
+      : Math.min(100, Math.max(1, parseInt(String(req.query.limit || '50'), 10) || 50));
 
     const [profileRes, jobsRes, appsRes, syncRunRes] = await Promise.all([
       db.query<UserProfile>(`SELECT * FROM public.user_profiles WHERE user_id = $1`, [userId]),
@@ -183,13 +189,23 @@ async function handleLiveFeedQuery(req: Request, res: Response): Promise<void> {
       );
     }
 
-    if (hideIneligible) {
+    if (hideIneligible || focusTop10) {
       enriched = enriched.filter((j) => j.eligibility.isEligible);
+    }
+
+    if (watchlistOnly) {
+      enriched = enriched.filter((j) => Boolean(j.eligibility.watchlistBoosted));
     }
 
     if (sort === 'expiring_soon') {
       enriched.sort(
         (a, b) => new Date(a.expires_at).getTime() - new Date(b.expires_at).getTime()
+      );
+    } else if (sort === 'priority') {
+      enriched.sort(
+        (a, b) =>
+          (b.eligibility.compositePriorityScore ?? b.eligibility.matchScore) -
+          (a.eligibility.compositePriorityScore ?? a.eligibility.matchScore)
       );
     } else if (sort === 'match') {
       enriched.sort((a, b) => b.eligibility.matchScore - a.eligibility.matchScore);
@@ -199,7 +215,7 @@ async function handleLiveFeedQuery(req: Request, res: Response): Promise<void> {
       );
     }
 
-    const totalCount = enriched.length;
+    const totalCount = focusTop10 ? Math.min(10, enriched.length) : enriched.length;
     const offset = (page - 1) * limit;
     const paginatedJobs = enriched.slice(offset, offset + limit);
 

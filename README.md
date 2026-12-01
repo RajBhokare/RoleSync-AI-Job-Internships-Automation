@@ -31,25 +31,25 @@ flowchart LR
   - **LinkedIn, Indeed & Glassdoor** via JSearch API (`globalJobsAdapter.ts`) when `JSEARCH_API_KEY` is configured, automatically falling back to free no-key live software APIs (**Remotive**, **Arbeitnow**, and **Himalayas**) when unset.
   - **Unstop** open-opportunity adapter (`unstopAdapter.ts`) filtering `oppstatus=open` and resolving canonical `https://unstop.com/...` links.
   - **Internshala** tech internship/fresher parser (`internshalaAdapter.ts`) with `cheerio` extraction and `https://internshala.com/...` canonicalization.
-- **Mandatory Live URL Verification (`urlVerifier.ts`):** Normalizes relative URLs, strips tracking parameters, performs live HTTP reachability checks (5s timeout), rejects HTTP `>= 400`, and scans response bodies for closed-listing markers (`"application closed"`, `"no longer accepting"`, `"opportunity has expired"`, `"page not found"`).
-- **Domain Relevance & Cross-Platform Deduplication:** Filters out non-technical roles via `domainFilter.ts` unless aligned with a user's configured target domains/skills, deduplicates cross-posted openings via SHA256 `dedupe_hash`, and runs `node-cron` expiration sweeps every 30 minutes (`POST /api/jobs/:id/mark-expired` also lets users flag dead links immediately).
+- **Mandatory Live URL Verification (`urlVerifier.ts`):** Normalizes relative URLs, strips tracking parameters, executes concurrency-8 `HEAD` + range `GET` HTTP reachability checks (4s timeout + 15-minute in-memory TTL cache), rejects HTTP `>= 400`, and scans response bodies for closed-listing markers (`"application closed"`, `"no longer accepting"`, `"opportunity has expired"`, `"page not found"`).
+- **Domain Relevance, Watchlist & Priority Ranking:** Filters out non-technical roles via `domainFilter.ts`, deduplicates cross-posted openings via SHA256 `dedupe_hash` (`normalizeCompany` + `normalizeRole` with `sde`/`fe`/`be` normalization), supports **"Today's Top 10" Focus Mode** (`F` shortcut), and applies exponential freshness decay `exp(-ageHours / 48)` plus `+8` **Company Watchlist** boost.
 
 ### 2. Academic Gatekeeper & Honest ATS Keyword Analyzer
-- **Eligibility Gatekeeper (`eligibilityEngine.ts`):** Evaluates graduation batch, minimum CGPA, active backlogs, opportunity type, work mode (`remote` / `hybrid` / `onsite`), location alignment, compensation threshold, and normalized skill aliases (`0–100%` match score + one-click **Eligible Only** toggle).
-- **Honest ATS Keyword Diff (`atsAnalyzer.ts`):** Compares extracted job keywords directly against uploaded PDF/DOCX/TXT resume text (`pdf-parse` / `mammoth`), projects, experience, and profile skills—reporting exact **Matched** vs. **Missing** keywords without fabricating candidate experience.
+- **Eligibility Gatekeeper (`eligibilityEngine.ts` + `skillTaxonomy.ts`):** Uses canonical O(1) synonym sets (`py -> python`, `aws -> amazon web services`, `reactjs -> react`, etc.) to evaluate graduation batch, minimum CGPA, active backlogs, opportunity type, work mode (`remote` / `hybrid` / `onsite`), location alignment, compensation threshold, and eligibility tier (`eligible | partial | ineligible`).
+- **Honest ATS Keyword Diff & Tailored Bullets (`atsAnalyzer.ts`, `pitchService.ts`):** Compares extracted job keywords directly against uploaded PDF/DOCX/TXT resume text (`pdf-parse` / `mammoth`), projects, experience, and profile skills—reporting exact **Matched** vs. **Missing** keywords plus honest project bullet reframings without fabricating candidate experience.
 
-### 3. Flexible Auto-Apply Dial, Q&A Memory Vault & Outreach
+### 3. Flexible Auto-Apply Dial, Q&A Memory Vault, Outreach & Prep Briefs
 - **Unified Engine Modes (`Auto | Queue | Off`):** Auto-submits applications above a configurable threshold (default `>= 85%`) with cross-platform duplicate protection (`company_normalized + role_normalized`), or routes roles to the **Review Queue** for 1-click approval and batch submission.
 - **Smart Q&A Memory Vault (`/api/qa-vault`):** Pre-seeds standard screener answers (`availability`, `expected_compensation`, `why_hire_you`, `notice_period`, `location_relocation`) from the user's profile and automatically injects `qaAnswers` into application payloads.
-- **Pitch Editor & Cold Outreach (`pitchService.ts`):** Generates 3-sentence pitches in **`Concise` | `Technical` | `Direct`** tones alongside 4-line recruiter/founder cold outreach drafts with 1-click **Copy** and **Open Pre-Filled in Gmail** links (`GEMINI_API_KEY` or `OPENAI_API_KEY` supported with deterministic fallbacks).
+- **Pitch Editor, Cold Outreach & Interview Prep (`pitchService.ts`):** Generates 3-sentence pitches in **`Concise` | `Technical` | `Direct`** tones, 4-line founder/recruiter outreach drafts with **Open Pre-Filled in Gmail**, and auto-generated **Interview Prep Briefs** (`GET /api/applications/:id/prep-brief`).
 
-### 4. Multi-Round Lifecycle Tracker & Skill-Gap Analytics
-- **Kanban + Table Tracker:** Drag-and-drop pipeline stages (`Discovered / Queued`, `Submitted`, `Shortlisted / OA`, `Approved / Offer`, `Rejected`) with multi-round interview pills (`Round 1`, `Round 2`, ...), linked Career Gmail badges, and full Proof-of-Submission JSON payload audit logs.
+### 4. Multi-Round Lifecycle Tracker, CSV Export & Skill-Gap Analytics
+- **Kanban + Table Tracker:** Drag-and-drop pipeline stages (`Discovered / Queued`, `Submitted`, `Shortlisted / OA`, `Approved / Offer`, `Rejected`) with multi-round interview pills (`Round 1`, `Round 2`, ...), linked Career Gmail badges, Proof-of-Submission JSON payload logs, and **1-Click CSV Export** (`GET /api/applications/export.csv`).
 - **Skill-Gap & Rejection Analytics (`/api/analytics`):** Conversion funnel (`Discovered -> Submitted -> OA / Assessment -> Interview -> Offer`), response rate breakdown per platform, and **Top 5 Blocking Skills** aggregated across rejections and `55–84%` near-match roles with 1-click skill addition.
 
-### 5. Noise-Free Career Gmail Sync & `<72h` Deadline Banner
-- **Two-Stage Career Classifier (`emailClassifierService.ts`):** Stage 1 drops newsletters, `List-Unsubscribe` digests, OTPs/2FA codes, shopping promos, bank alerts, and generic job-alert blasts; Stage 2 classifies only direct application receipts, OA tests, interview invites, offers, and rejections.
-- **Automatic Stage Sync & Deadline Extraction:** Matches detected companies to tracked applications, advances statuses, increments `interview_round` on interview invites, extracts assessment/scheduling links and deadlines (`extracted_deadline`), and drives a live `<72h` **Urgent Deadline** countdown banner with direct test/scheduling links and a 2-pane inbox reader.
+### 5. Public Landing Page, Keyboard Navigation & Noise-Free Career Gmail
+- **Studio-Grade Landing Page (`/` → `/app/*`):** Unauthenticated showcase featuring interactive Live Feed / Auto-Apply / Career Gmail previews, platform strip, workflow overview, and `?` Keyboard Shortcuts modal (`⌘K`, `J`/`K`, `Enter`, `A`, `D`, `X`, `F`).
+- **Two-Stage Career Classifier (`gmailSyncService.ts` & `emailClassifierService.ts`):** Stage 1 pre-filters Gmail queries (`-category:promotions -category:social -category:forums ...`) before fetching messages, and Stage 2 extracts companies, deadlines (`within 48h`, `before Dec 12`), action links, and increments `interview_round` automatically.
 
 ### 6. Multi-Tenant Security & Zero-Config Persistence
 - **PostgreSQL / Supabase Row-Level Security:** Full `schema.sql` with `current_app_user_id()` (`app.current_user_id` transaction context and `request.jwt.claim.sub`) scoping user tables strictly per tenant, plus AES-256-GCM encryption (`crypto.ts`) for OAuth tokens.
@@ -151,10 +151,10 @@ rolesync/
 | --- | --- |
 | **Health** | `GET /api/health` |
 | **Auth** | `POST /api/auth/register`, `POST /api/auth/login`, `GET /api/auth/google`, `GET /api/auth/google/callback`, `POST /api/auth/google/sandbox`, `POST /api/auth/demo`, `GET /api/auth/me` |
-| **Profile & Resume** | `GET /api/profile`, `PUT /api/profile`, `PATCH /api/profile/automation`, `POST /api/profile/resume`, `GET /api/profile/resume/download` |
+| **Profile & Resume** | `GET /api/profile`, `PUT /api/profile`, `PUT /api/profile/watchlist`, `PATCH /api/profile/automation`, `POST /api/profile/resume`, `GET /api/profile/resume/download` |
 | **Q&A Vault** | `GET /api/qa-vault`, `POST /api/qa-vault`, `PUT /api/qa-vault/:id`, `DELETE /api/qa-vault/:id` |
-| **Live Jobs** | `GET /api/jobs/live`, `GET /api/jobs`, `POST /api/jobs/sync`, `POST /api/jobs/poll`, `POST /api/jobs/:id/mark-expired`, `POST /api/jobs/webhook/:platform` |
-| **Applications** | `GET /api/applications`, `GET /api/applications/logs`, `GET /api/applications/:id`, `POST /api/applications/apply`, `POST /api/applications/run-auto-apply`, `POST /api/applications/approve-all`, `POST /api/applications/:id/approve`, `PATCH /api/applications/:id/status`, `PATCH /api/applications/:id/drafts`, `GET /api/applications/preview-payload/:jobId` |
+| **Live Jobs** | `GET /api/jobs/live` (`focusTop10`, `watchlistOnly`), `GET /api/jobs`, `POST /api/jobs/sync`, `POST /api/jobs/poll`, `POST /api/jobs/:id/mark-expired`, `POST /api/jobs/webhook/:platform` |
+| **Applications** | `GET /api/applications`, `GET /api/applications/logs`, `GET /api/applications/export.csv`, `GET /api/applications/:id`, `GET /api/applications/:id/prep-brief`, `POST /api/applications/apply`, `POST /api/applications/run-auto-apply`, `POST /api/applications/approve-all`, `POST /api/applications/:id/approve`, `PATCH /api/applications/:id/status`, `PATCH /api/applications/:id/drafts`, `GET /api/applications/preview-payload/:jobId` |
 | **Gmail Sync** | `GET /api/gmail/status`, `GET /api/gmail/oauth/url`, `GET /api/gmail/oauth/callback`, `POST /api/gmail/connect-sandbox`, `POST /api/gmail/sync`, `POST /api/gmail/simulate`, `GET /api/gmail/emails`, `GET /api/gmail/urgent-deadlines`, `PATCH /api/gmail/emails/:id/read`, `DELETE /api/gmail/disconnect` |
 | **Analytics** | `GET /api/analytics` |
 

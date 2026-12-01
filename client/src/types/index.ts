@@ -109,6 +109,7 @@ export interface UserProfile {
   automation_mode: AutomationMode;
   auto_apply_threshold: number;
   auto_apply_paused: boolean;
+  watchlist_companies?: string[];
 }
 
 export interface EligibilityBadge {
@@ -118,6 +119,9 @@ export interface EligibilityBadge {
 
 export interface EligibilityBreakdown {
   matchScore: number;
+  compositePriorityScore?: number;
+  eligibilityStatus?: 'eligible' | 'partial' | 'ineligible';
+  watchlistBoosted?: boolean;
   isEligible: boolean;
   cgpaPassed: boolean;
   backlogPassed: boolean;
@@ -131,6 +135,15 @@ export interface EligibilityBreakdown {
   missingSkills: string[];
   badges: EligibilityBadge[];
   reasons: string[];
+}
+
+export interface InterviewPrepBrief {
+  company: string;
+  role: string;
+  focusTopics: string[];
+  technicalQuestions: string[];
+  questionsToAsk: string[];
+  preparationTip: string;
 }
 
 export interface AtsKeywordAnalysis {

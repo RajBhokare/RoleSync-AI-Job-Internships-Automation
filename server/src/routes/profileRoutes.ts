@@ -59,6 +59,7 @@ const profileUpdateSchema = z.object({
   automation_mode: z.enum(['auto_apply', 'queue_approval']).optional(),
   auto_apply_threshold: z.coerce.number().int().min(50).max(100).optional(),
   auto_apply_paused: z.boolean().optional(),
+  watchlist_companies: z.array(z.string()).optional(),
   complete_onboarding: z.boolean().optional(),
   trigger_auto_apply: z.boolean().optional(),
 });
@@ -130,8 +131,9 @@ router.put('/', requireAuth, async (req, res) => {
           min_ctc_annual = $21,
           automation_mode = $22,
           auto_apply_threshold = $23,
-          auto_apply_paused = $24
-        WHERE user_id = $25
+          auto_apply_paused = $24,
+          watchlist_companies = $25::jsonb
+        WHERE user_id = $26
         RETURNING *`,
         [
           d.phone ?? current.phone,
@@ -158,6 +160,7 @@ router.put('/', requireAuth, async (req, res) => {
           d.automation_mode ?? current.automation_mode,
           d.auto_apply_threshold ?? current.auto_apply_threshold,
           d.auto_apply_paused ?? current.auto_apply_paused,
+          JSON.stringify(d.watchlist_companies ?? current.watchlist_companies ?? []),
           userId,
         ]
       );
@@ -223,6 +226,50 @@ router.patch('/automation', requireAuth, async (req, res) => {
   } catch (err) {
     console.error('Automation toggle error:', err);
     res.status(500).json({ error: 'Failed to update automation settings' });
+  }
+});
+
+router.put('/watchlist', requireAuth, async (req, res) => {
+  try {
+    const schema = z.object({
+      watchlist_companies: z.array(z.string().min(1).max(80)).optional(),
+      toggleCompany: z.string().min(1).max(80).optional(),
+    });
+    const parsed = schema.safeParse(req.body || {});
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Invalid watchlist payload' });
+      return;
+    }
+
+    const userId = req.user!.id;
+    const currentRes = await db.query<UserProfile>(
+      `SELECT watchlist_companies FROM public.user_profiles WHERE user_id = $1`,
+      [userId]
+    );
+    let nextList: string[] = Array.isArray(currentRes.rows[0]?.watchlist_companies)
+      ? [...currentRes.rows[0].watchlist_companies!]
+      : [];
+
+    if (parsed.data.watchlist_companies) {
+      nextList = Array.from(
+        new Set(parsed.data.watchlist_companies.map((c) => c.trim()).filter(Boolean))
+      );
+    } else if (parsed.data.toggleCompany) {
+      const target = parsed.data.toggleCompany.trim();
+      const exists = nextList.some((c) => c.toLowerCase() === target.toLowerCase());
+      nextList = exists
+        ? nextList.filter((c) => c.toLowerCase() !== target.toLowerCase())
+        : [...nextList, target];
+    }
+
+    const { rows } = await db.query<UserProfile>(
+      `UPDATE public.user_profiles SET watchlist_companies = $1::jsonb WHERE user_id = $2 RETURNING *`,
+      [JSON.stringify(nextList), userId]
+    );
+    res.json({ profile: rows[0], watchlist_companies: nextList });
+  } catch (err) {
+    console.error('Update watchlist error:', err);
+    res.status(500).json({ error: 'Failed to update Company Watchlist' });
   }
 });
 

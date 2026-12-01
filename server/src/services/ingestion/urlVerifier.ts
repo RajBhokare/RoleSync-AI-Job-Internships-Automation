@@ -81,6 +81,16 @@ export interface VerifiedUrlResult {
   verifiedAt: string;
 }
 
+const CACHE_TTL_MS = 15 * 60_000;
+const verifiedUrlCache = new Map<
+  string,
+  { result: VerifiedUrlResult | null; expiresAtMs: number }
+>();
+
+export function clearUrlVerifierCache(): void {
+  verifiedUrlCache.clear();
+}
+
 export async function verifyAndNormalizeApplyUrl(
   rawUrl: string,
   platform: PlatformSlug,
@@ -89,24 +99,65 @@ export async function verifyAndNormalizeApplyUrl(
   const normalized = normalizeApplyUrl(rawUrl, platform);
   if (!normalized) return null;
 
+  // Use 15-minute TTL cache when running live verification (default fetch)
+  if (fetchFn === fetch) {
+    const cached = verifiedUrlCache.get(normalized);
+    if (cached && cached.expiresAtMs > Date.now()) {
+      return cached.result;
+    }
+  }
+
+  const reqHeaders = {
+    'User-Agent':
+      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+    Accept: 'text/html,application/xhtml+xml,application/json;q=0.9,*/*;q=0.8',
+  };
+
   try {
-    const res = await fetchFn(normalized, {
+    // Fast HEAD probe first when live, falling back to lightweight range GET for body check
+    let res: Response | null = null;
+    if (fetchFn === fetch) {
+      try {
+        const headRes = await fetchFn(normalized, {
+          method: 'HEAD',
+          redirect: 'follow',
+          headers: reqHeaders,
+          signal: AbortSignal.timeout(4000),
+        });
+        if (headRes.status >= 400 && headRes.status !== 405) {
+          verifiedUrlCache.set(normalized, { result: null, expiresAtMs: Date.now() + CACHE_TTL_MS });
+          return null;
+        }
+        if (headRes.ok && headRes.url && !normalizeApplyUrl(headRes.url, platform)) {
+          verifiedUrlCache.set(normalized, { result: null, expiresAtMs: Date.now() + CACHE_TTL_MS });
+          return null;
+        }
+      } catch {
+        // Proceed to GET fallback cleanly
+      }
+    }
+
+    res = await fetchFn(normalized, {
       method: 'GET',
       redirect: 'follow',
-      headers: {
-        'User-Agent':
-          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
-        Accept: 'text/html,application/xhtml+xml,application/json;q=0.9,*/*;q=0.8',
-      },
-      signal: AbortSignal.timeout(5000),
+      headers: { ...reqHeaders, Range: 'bytes=0-32767' },
+      signal: AbortSignal.timeout(4000),
     });
 
     if (res.status >= 400) {
+      if (fetchFn === fetch) {
+        verifiedUrlCache.set(normalized, { result: null, expiresAtMs: Date.now() + CACHE_TTL_MS });
+      }
       return null;
     }
 
     const finalUrl = normalizeApplyUrl(res.url || normalized, platform);
-    if (!finalUrl) return null;
+    if (!finalUrl) {
+      if (fetchFn === fetch) {
+        verifiedUrlCache.set(normalized, { result: null, expiresAtMs: Date.now() + CACHE_TTL_MS });
+      }
+      return null;
+    }
 
     // Read up to ~32KB of response body to detect closed-listing markers cleanly
     let bodySample = '';
@@ -127,14 +178,24 @@ export async function verifyAndNormalizeApplyUrl(
 
     const lowerBody = bodySample.toLowerCase();
     if (CLOSED_LISTING_MARKERS.some((marker) => lowerBody.includes(marker))) {
+      if (fetchFn === fetch) {
+        verifiedUrlCache.set(normalized, { result: null, expiresAtMs: Date.now() + CACHE_TTL_MS });
+      }
       return null;
     }
 
-    return {
+    const verified: VerifiedUrlResult = {
       verifiedUrl: finalUrl,
       verifiedAt: new Date().toISOString(),
     };
+    if (fetchFn === fetch) {
+      verifiedUrlCache.set(normalized, { result: verified, expiresAtMs: Date.now() + CACHE_TTL_MS });
+    }
+    return verified;
   } catch {
+    if (fetchFn === fetch) {
+      verifiedUrlCache.set(normalized, { result: null, expiresAtMs: Date.now() + 120_000 });
+    }
     return null;
   }
 }

@@ -88,6 +88,25 @@ export function extractDeadlineMetadata(
     };
   }
 
+  // Match explicit calendar dates like "before Dec 5, 11:59 PM", "by Dec 12", or "by 2026-12-10"
+  const explicitDateMatch = fullText.match(
+    /\b(?:before|by|due|until)\s+((?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+\d{1,2}(?:,?\s*\d{4})?(?:\s*(?:at|,)?\s*\d{1,2}:\d{2}\s*(?:AM|PM))?|\d{4}-\d{2}-\d{2})/i
+  );
+  if (explicitDateMatch?.[1]) {
+    let rawDateStr = explicitDateMatch[1].trim();
+    if (!/\d{4}/.test(rawDateStr)) {
+      rawDateStr = `${rawDateStr}, ${new Date(baseMs).getFullYear()}`;
+    }
+    const parsedDate = new Date(rawDateStr);
+    if (!Number.isNaN(parsedDate.getTime())) {
+      return {
+        extractedDeadline: parsedDate.toISOString(),
+        deadlineLabel: `${category === 'INTERVIEW_INVITE' ? 'Interview due' : 'OA due'} ${explicitDateMatch[1].trim()}`,
+        actionLink,
+      };
+    }
+  }
+
   if (category === 'OA_ASSESSMENT') {
     return {
       extractedDeadline: new Date(baseMs + 48 * 3_600_000).toISOString(),

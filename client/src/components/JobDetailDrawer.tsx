@@ -1,11 +1,13 @@
 import { useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
+  BookOpen,
   CheckCircle2,
   Code2,
   Copy,
   ExternalLink,
   FileSearch,
+  FileText,
   Mail,
   Plus,
   Send,
@@ -14,7 +16,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { apiFetch } from '../lib/api';
-import type { EnrichedJob } from '../types';
+import type { EnrichedJob, InterviewPrepBrief } from '../types';
 import { PlatformBadge } from './PlatformBadge';
 import { MatchRing } from './ui/MatchRing';
 
@@ -26,6 +28,8 @@ interface JobDetailDrawerProps {
   onToast: (msg: string, tone?: 'success' | 'error' | 'info') => void;
 }
 
+type DrawerTab = 'overview' | 'pitch' | 'outreach' | 'prep' | 'payload';
+
 export function JobDetailDrawer({
   job,
   busy = false,
@@ -33,16 +37,20 @@ export function JobDetailDrawer({
   onQueueOrApply,
   onToast,
 }: JobDetailDrawerProps) {
-  const [tab, setTab] = useState<'overview' | 'outreach' | 'payload'>('overview');
+  const [tab, setTab] = useState<DrawerTab>('overview');
   const [loadingPreview, setLoadingPreview] = useState(false);
   const [pitch, setPitch] = useState('');
+  const [tailoredBullets, setTailoredBullets] = useState<string[]>([]);
   const [outreach, setOutreach] = useState('');
+  const [interviewPrep, setInterviewPrep] = useState<InterviewPrepBrief | null>(null);
   const [payloadPreview, setPayloadPreview] = useState<Record<string, unknown> | null>(null);
 
   useEffect(() => {
     if (!job) {
       setPitch('');
+      setTailoredBullets([]);
       setOutreach('');
+      setInterviewPrep(null);
       setPayloadPreview(null);
       return;
     }
@@ -52,13 +60,17 @@ export function JobDetailDrawer({
     apiFetch<{
       payload: Record<string, unknown>;
       pitch?: string;
+      tailoredBullets?: string[];
       outreachDraft?: string;
+      interviewPrep?: InterviewPrepBrief;
     }>(`/api/applications/preview-payload/${job.id}`)
       .then((res) => {
         if (!active) return;
         setPayloadPreview(res.payload);
         setPitch(res.pitch || '');
+        setTailoredBullets(res.tailoredBullets || []);
         setOutreach(res.outreachDraft || '');
+        setInterviewPrep(res.interviewPrep || null);
       })
       .catch(() => {
         // leave empty cleanly
@@ -77,10 +89,10 @@ export function JobDetailDrawer({
       )}&body=${encodeURIComponent(outreach)}`
     : '#';
 
-  const handleCopyOutreach = async () => {
-    if (!outreach) return;
-    await navigator.clipboard.writeText(outreach).catch(() => {});
-    onToast('Outreach email copied to clipboard.', 'success');
+  const handleCopyText = async (text: string, label: string) => {
+    if (!text) return;
+    await navigator.clipboard.writeText(text).catch(() => {});
+    onToast(`${label} copied to clipboard.`, 'success');
   };
 
   return (
@@ -100,7 +112,7 @@ export function JobDetailDrawer({
             animate={{ x: 0 }}
             exit={{ x: '100%' }}
             transition={{ type: 'spring', damping: 32, stiffness: 320 }}
-            className="relative z-10 w-full max-w-[480px] bg-white dark:bg-[#0C0C0F] border-l border-zinc-200 dark:border-white/[0.08] h-full flex flex-col shadow-2xl"
+            className="relative z-10 w-full max-w-[500px] bg-white dark:bg-[#0C0C0F] border-l border-zinc-200 dark:border-white/[0.08] h-full flex flex-col shadow-2xl"
           >
             {/* Header */}
             <div className="p-5 border-b border-zinc-200 dark:border-white/[0.08] flex items-start justify-between gap-3">
@@ -115,6 +127,11 @@ export function JobDetailDrawer({
                       (s) => (
                         <PlatformBadge key={s.platform} platform={s.platform} />
                       )
+                    )}
+                    {job.eligibility.watchlistBoosted && (
+                      <span className="px-1.5 py-0.5 rounded bg-indigo-500/10 text-indigo-400 border border-indigo-500/20 text-[10px] font-mono">
+                        Watchlist +8
+                      </span>
                     )}
                   </div>
                   <h2 className="text-base font-semibold tracking-tight text-zinc-900 dark:text-zinc-100 mt-0.5 leading-snug">
@@ -137,14 +154,16 @@ export function JobDetailDrawer({
               </button>
             </div>
 
-            {/* Segmented Tab Switcher */}
-            <div className="px-5 pt-3">
-              <div className="inline-flex p-0.5 rounded-lg bg-zinc-100 dark:bg-white/[0.04] border border-zinc-200 dark:border-white/[0.08]">
+            {/* 5-Tab Navigation Bar */}
+            <div className="px-5 pt-3 overflow-x-auto">
+              <div className="inline-flex p-0.5 rounded-lg bg-zinc-100 dark:bg-white/[0.04] border border-zinc-200 dark:border-white/[0.08] whitespace-nowrap">
                 {(
                   [
-                    { id: 'overview', label: 'ATS Diff & Role', icon: FileSearch },
-                    { id: 'outreach', label: 'Outreach & Pitch', icon: Mail },
-                    { id: 'payload', label: 'Q&A Payload', icon: Code2 },
+                    { id: 'overview', label: 'ATS Diff', icon: FileSearch },
+                    { id: 'pitch', label: 'Pitch & Bullets', icon: FileText },
+                    { id: 'outreach', label: 'Outreach', icon: Mail },
+                    { id: 'prep', label: 'Interview Prep', icon: BookOpen },
+                    { id: 'payload', label: 'Q&A Audit', icon: Code2 },
                   ] as const
                 ).map((item) => {
                   const active = tab === item.id;
@@ -153,7 +172,7 @@ export function JobDetailDrawer({
                       key={item.id}
                       type="button"
                       onClick={() => setTab(item.id)}
-                      className={`relative px-2.5 py-1.5 rounded-md text-xs font-medium inline-flex items-center gap-1.5 transition-colors ${
+                      className={`relative px-2.5 py-1.5 rounded-md text-[11px] font-medium inline-flex items-center gap-1 transition-colors ${
                         active
                           ? 'text-zinc-900 dark:text-zinc-100'
                           : 'text-zinc-500 dark:text-zinc-400 hover:text-zinc-800 dark:hover:text-zinc-200'
@@ -166,7 +185,7 @@ export function JobDetailDrawer({
                           transition={{ type: 'spring', stiffness: 380, damping: 30 }}
                         />
                       )}
-                      <item.icon className="w-3.5 h-3.5 relative z-10" />
+                      <item.icon className="w-3 h-3 relative z-10" />
                       <span className="relative z-10">{item.label}</span>
                     </button>
                   );
@@ -218,8 +237,14 @@ export function JobDetailDrawer({
 
                   {/* Hard Gate Eligibility Checks */}
                   <div className="surface-card rounded-xl p-4 space-y-2">
-                    <div className="text-xs font-semibold text-zinc-900 dark:text-zinc-100">
-                      Eligibility Gatekeeper
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-semibold text-zinc-900 dark:text-zinc-100">
+                        Eligibility Gatekeeper
+                      </span>
+                      <span className="font-mono text-[10px] uppercase text-zinc-400">
+                        {job.eligibility.eligibilityStatus ||
+                          (job.eligibility.isEligible ? 'eligible' : 'ineligible')}
+                      </span>
                     </div>
                     <div className="space-y-1.5">
                       {job.eligibility.reasons.map((r, i) => (
@@ -229,7 +254,8 @@ export function JobDetailDrawer({
                         >
                           {r.toLowerCase().includes('missing') ||
                           r.toLowerCase().includes('below') ||
-                          r.toLowerCase().includes('not met') ? (
+                          r.toLowerCase().includes('requires') ||
+                          r.toLowerCase().includes('outside') ? (
                             <XCircle className="w-3.5 h-3.5 text-amber-500 shrink-0 mt-0.5" />
                           ) : (
                             <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500 shrink-0 mt-0.5" />
@@ -258,52 +284,153 @@ export function JobDetailDrawer({
                 </>
               )}
 
-              {tab === 'outreach' && (
+              {tab === 'pitch' && (
                 <div className="space-y-4">
                   <div className="surface-card rounded-xl p-4 space-y-2.5">
-                    <div className="flex items-center justify-between gap-2">
-                      <div>
-                        <h3 className="text-xs font-semibold text-zinc-900 dark:text-zinc-100">
-                          Recruiter / Founder Cold Outreach
-                        </h3>
-                        <p className="text-[11px] text-zinc-500">
-                          4-line personalized message referencing your matched stack &amp; projects.
-                        </p>
-                      </div>
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-semibold text-zinc-900 dark:text-zinc-100">
+                        Tailored Application Pitch
+                      </span>
                       <button
                         type="button"
-                        onClick={() => void handleCopyOutreach()}
-                        className="px-2.5 py-1 rounded-lg btn-secondary text-[11px] inline-flex items-center gap-1"
+                        onClick={() => void handleCopyText(pitch, 'Application pitch')}
+                        className="px-2 py-1 rounded-lg btn-secondary text-[11px] inline-flex items-center gap-1"
                       >
                         <Copy className="w-3 h-3" />
                         Copy
                       </button>
                     </div>
-                    <textarea
-                      rows={7}
-                      value={loadingPreview ? 'Preparing personalized outreach...' : outreach}
-                      onChange={(e) => setOutreach(e.target.value)}
-                      className="w-full p-3 rounded-lg input-field text-xs leading-relaxed resize-none"
-                    />
-                    <a
-                      href={gmailComposeUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="w-full py-2 px-3 rounded-lg btn-primary text-xs inline-flex items-center justify-center gap-1.5"
-                    >
-                      <Send className="w-3.5 h-3.5" />
-                      Open Pre-Filled in Gmail ↗
-                    </a>
-                  </div>
-
-                  <div className="surface-card rounded-xl p-4 space-y-2">
-                    <div className="text-xs font-semibold text-zinc-900 dark:text-zinc-100">
-                      Tailored Application Pitch
-                    </div>
                     <p className="text-xs text-zinc-600 dark:text-zinc-300 leading-relaxed bg-zinc-50 dark:bg-[#09090B] border border-zinc-200 dark:border-white/[0.08] rounded-lg p-3">
-                      {loadingPreview ? 'Generating pitch preview...' : pitch}
+                      {loadingPreview ? 'Generating tailored pitch...' : pitch}
                     </p>
                   </div>
+
+                  <div className="surface-card rounded-xl p-4 space-y-2.5">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-semibold text-zinc-900 dark:text-zinc-100">
+                        Honest Tailored Resume Bullets
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void handleCopyText(
+                            tailoredBullets.map((b) => `• ${b}`).join('\n'),
+                            'Tailored resume bullets'
+                          )
+                        }
+                        className="px-2 py-1 rounded-lg btn-secondary text-[11px] inline-flex items-center gap-1"
+                      >
+                        <Copy className="w-3 h-3" />
+                        Copy Bullets
+                      </button>
+                    </div>
+                    <p className="text-[11px] text-zinc-500">
+                      Reframed strictly from your real saved projects &amp; experience highlighting matched stack keywords:
+                    </p>
+                    <ul className="space-y-2">
+                      {(loadingPreview ? ['Drafting honest project bullets...'] : tailoredBullets).map(
+                        (bullet, i) => (
+                          <li
+                            key={i}
+                            className="rounded-lg bg-zinc-50 dark:bg-[#09090B] border border-zinc-200 dark:border-white/[0.08] p-2.5 text-xs text-zinc-700 dark:text-zinc-300 leading-relaxed"
+                          >
+                            • {bullet}
+                          </li>
+                        )
+                      )}
+                    </ul>
+                  </div>
+                </div>
+              )}
+
+              {tab === 'outreach' && (
+                <div className="surface-card rounded-xl p-4 space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <div>
+                      <h3 className="text-xs font-semibold text-zinc-900 dark:text-zinc-100">
+                        Founder / Recruiter Cold Outreach
+                      </h3>
+                      <p className="text-[11px] text-zinc-500">
+                        4-line personalized note referencing your matched stack &amp; projects.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => void handleCopyText(outreach, 'Outreach draft')}
+                      className="px-2.5 py-1 rounded-lg btn-secondary text-[11px] inline-flex items-center gap-1"
+                    >
+                      <Copy className="w-3 h-3" />
+                      Copy
+                    </button>
+                  </div>
+                  <textarea
+                    rows={7}
+                    value={loadingPreview ? 'Preparing personalized outreach...' : outreach}
+                    onChange={(e) => setOutreach(e.target.value)}
+                    className="w-full p-3 rounded-lg input-field text-xs leading-relaxed resize-none"
+                  />
+                  <a
+                    href={gmailComposeUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="w-full py-2 px-3 rounded-lg btn-primary text-xs inline-flex items-center justify-center gap-1.5"
+                  >
+                    <Send className="w-3.5 h-3.5" />
+                    Open Pre-Filled in Gmail ↗
+                  </a>
+                </div>
+              )}
+
+              {tab === 'prep' && (
+                <div className="space-y-4">
+                  {loadingPreview || !interviewPrep ? (
+                    <div className="surface-card rounded-xl p-6 text-center text-xs text-zinc-500">
+                      Generating role-specific interview preparation brief...
+                    </div>
+                  ) : (
+                    <>
+                      <div className="surface-card rounded-xl p-4 space-y-2">
+                        <div className="text-xs font-semibold text-zinc-900 dark:text-zinc-100">
+                          Core Focus Areas
+                        </div>
+                        <ul className="space-y-1.5 text-xs text-zinc-600 dark:text-zinc-300">
+                          {interviewPrep.focusTopics.map((topic, idx) => (
+                            <li key={idx} className="flex items-start gap-2">
+                              <span className="w-1.5 h-1.5 rounded-full bg-indigo-400 mt-1.5 shrink-0" />
+                              <span>{topic}</span>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+
+                      <div className="surface-card rounded-xl p-4 space-y-2">
+                        <div className="text-xs font-semibold text-zinc-900 dark:text-zinc-100">
+                          Likely Technical Prompts
+                        </div>
+                        <ol className="space-y-2 text-xs text-zinc-600 dark:text-zinc-300 list-decimal list-inside">
+                          {interviewPrep.technicalQuestions.map((q, idx) => (
+                            <li key={idx} className="leading-relaxed">
+                              {q}
+                            </li>
+                          ))}
+                        </ol>
+                      </div>
+
+                      <div className="surface-card rounded-xl p-4 space-y-2">
+                        <div className="text-xs font-semibold text-zinc-900 dark:text-zinc-100">
+                          Smart Questions to Ask
+                        </div>
+                        <ul className="space-y-1.5 text-xs text-zinc-600 dark:text-zinc-400">
+                          {interviewPrep.questionsToAsk.map((q, idx) => (
+                            <li key={idx}>• {q}</li>
+                          ))}
+                        </ul>
+                        <div className="pt-2 border-t border-zinc-200 dark:border-white/[0.06] text-[11px] font-mono text-emerald-600 dark:text-emerald-400">
+                          Tip: {interviewPrep.preparationTip}
+                        </div>
+                      </div>
+                    </>
+                  )}
                 </div>
               )}
 

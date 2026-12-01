@@ -1,6 +1,6 @@
 import { useState } from 'react';
-import { Columns3, Mail, Search, Table2 } from 'lucide-react';
-import { apiFetch } from '../lib/api';
+import { Columns3, Download, Mail, Search, Table2 } from 'lucide-react';
+import { apiFetch, getAuthToken } from '../lib/api';
 import type { ApplicationRecord, ApplicationStatus } from '../types';
 import { PlatformBadge, StatusPill } from './PlatformBadge';
 
@@ -65,6 +65,28 @@ export function ApplicationsTrackerView({
     }
   };
 
+  const handleExportCsv = async () => {
+    try {
+      const token = getAuthToken();
+      const res = await fetch('/api/applications/export.csv', {
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+      });
+      if (!res.ok) throw new Error('Failed to export CSV');
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'rolesync-applications.csv';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      onToast('Exported applications pipeline to CSV.', 'success');
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Export failed', 'error');
+    }
+  };
+
   return (
     <div className="space-y-4">
       <div className="surface-card rounded-xl p-3.5 flex flex-wrap items-center justify-between gap-3">
@@ -108,7 +130,17 @@ export function ApplicationsTrackerView({
           </select>
         </div>
 
-        <div className="inline-flex p-0.5 rounded-lg bg-zinc-100 dark:bg-white/[0.04] border border-zinc-200 dark:border-white/[0.08]">
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => void handleExportCsv()}
+            className="px-2.5 py-1.5 rounded-lg btn-secondary text-xs inline-flex items-center gap-1.5"
+          >
+            <Download className="w-3.5 h-3.5" />
+            Export CSV
+          </button>
+
+          <div className="inline-flex p-0.5 rounded-lg bg-zinc-100 dark:bg-white/[0.04] border border-zinc-200 dark:border-white/[0.08]">
           <button
             type="button"
             onClick={() => setViewMode('kanban')}
@@ -133,6 +165,7 @@ export function ApplicationsTrackerView({
             <Table2 className="w-3.5 h-3.5" />
             Table
           </button>
+          </div>
         </div>
       </div>
 

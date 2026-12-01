@@ -58,7 +58,8 @@ export async function ensureDemoUserSeeded(): Promise<User> {
       min_ctc_annual = 1200000,
       automation_mode = 'auto_apply',
       auto_apply_threshold = 85,
-      auto_apply_paused = FALSE
+      auto_apply_paused = FALSE,
+      watchlist_companies = '["Postman", "Razorpay", "Stripe"]'::jsonb
     WHERE user_id = $5`,
     [
       JSON.stringify([

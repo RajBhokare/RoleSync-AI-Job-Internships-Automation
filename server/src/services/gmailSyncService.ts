@@ -143,8 +143,10 @@ async function fetchRealGmailMessages(tokenRow: GmailTokenRow): Promise<RawEmail
   }
   if (!accessToken) return [];
 
+  const stage1Query =
+    '-category:promotions -category:social -category:forums newer_than:14d (application OR interview OR assessment OR "coding test" OR shortlist OR offer OR internship OR unstop OR internshala OR hackerrank OR codility OR greenhouse OR lever OR workday OR "thank you for applying")';
   const listRes = await fetch(
-    'https://gmail.googleapis.com/gmail/v1/users/me/messages?maxResults=25&q=newer_than:14d',
+    `https://gmail.googleapis.com/gmail/v1/users/me/messages?maxResults=25&q=${encodeURIComponent(stage1Query)}`,
     { headers: { Authorization: `Bearer ${accessToken}` } }
   );
   if (!listRes.ok) {

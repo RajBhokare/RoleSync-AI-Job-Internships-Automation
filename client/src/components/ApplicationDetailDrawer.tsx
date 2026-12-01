@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
+  BookOpen,
   CheckCircle2,
   Code2,
   Download,
@@ -16,6 +17,7 @@ import type {
   ApplicationRecord,
   ApplicationStatus,
   FilteredEmail,
+  InterviewPrepBrief,
 } from '../types';
 import { EmailCategoryPill, PlatformBadge, StatusPill } from './PlatformBadge';
 import { MatchRing } from './ui/MatchRing';
@@ -45,24 +47,37 @@ export function ApplicationDetailDrawer({
   const [loading, setLoading] = useState(false);
   const [updatingStatus, setUpdatingStatus] = useState(false);
   const [showPayload, setShowPayload] = useState(false);
+  const [prepBrief, setPrepBrief] = useState<InterviewPrepBrief | null>(null);
+  const [tailoredBullets, setTailoredBullets] = useState<string[]>([]);
 
   useEffect(() => {
     if (!applicationId) {
       setDetail(null);
+      setPrepBrief(null);
+      setTailoredBullets([]);
       return;
     }
     let active = true;
     setLoading(true);
-    apiFetch<{
-      application: ApplicationRecord;
-      logs: ApplicationLog[];
-      emails: FilteredEmail[];
-    }>(`/api/applications/${applicationId}`)
-      .then((res) => {
+    Promise.all([
+      apiFetch<{
+        application: ApplicationRecord;
+        logs: ApplicationLog[];
+        emails: FilteredEmail[];
+      }>(`/api/applications/${applicationId}`),
+      apiFetch<{ brief: InterviewPrepBrief; tailoredBullets: string[] }>(
+        `/api/applications/${applicationId}/prep-brief`
+      ).catch(() => null),
+    ])
+      .then(([res, prep]) => {
         if (!active) return;
         setDetail(res.application);
         setLogs(res.logs);
         setEmails(res.emails);
+        if (prep) {
+          setPrepBrief(prep.brief);
+          setTailoredBullets(prep.tailoredBullets);
+        }
       })
       .catch(console.error)
       .finally(() => {
@@ -303,6 +318,48 @@ export function ApplicationDetailDrawer({
                     </div>
                   )}
                 </div>
+
+                {/* Interview Prep Brief & Tailored Resume Bullets */}
+                {prepBrief && (
+                  <div className="surface-card rounded-xl p-4 space-y-3">
+                    <h3 className="text-xs font-semibold text-zinc-900 dark:text-zinc-100 flex items-center gap-2">
+                      <BookOpen className="w-3.5 h-3.5 text-indigo-400" />
+                      Auto-Generated Interview Prep Brief
+                    </h3>
+                    <div className="space-y-1.5">
+                      <div className="text-[11px] font-mono uppercase text-zinc-400">
+                        Focus Topics
+                      </div>
+                      <ul className="space-y-1 text-xs text-zinc-600 dark:text-zinc-300">
+                        {prepBrief.focusTopics.map((t, i) => (
+                          <li key={i}>• {t}</li>
+                        ))}
+                      </ul>
+                    </div>
+                    <div className="space-y-1.5">
+                      <div className="text-[11px] font-mono uppercase text-zinc-400">
+                        Practice Questions
+                      </div>
+                      <ol className="space-y-1 text-xs text-zinc-600 dark:text-zinc-300 list-decimal list-inside">
+                        {prepBrief.technicalQuestions.map((q, i) => (
+                          <li key={i}>{q}</li>
+                        ))}
+                      </ol>
+                    </div>
+                    {tailoredBullets.length > 0 && (
+                      <div className="space-y-1.5 pt-2 border-t border-zinc-200 dark:border-white/[0.06]">
+                        <div className="text-[11px] font-mono uppercase text-zinc-400">
+                          Tailored Resume Bullets
+                        </div>
+                        <ul className="space-y-1 text-[11px] text-zinc-600 dark:text-zinc-300">
+                          {tailoredBullets.map((b, i) => (
+                            <li key={i}>• {b}</li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+                  </div>
+                )}
 
                 {/* Linked Emails */}
                 <div className="surface-card rounded-xl p-4 space-y-3">

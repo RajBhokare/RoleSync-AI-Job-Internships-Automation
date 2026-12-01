@@ -11,7 +11,9 @@ import {
 import { analyzeAtsKeywords } from '../services/atsAnalyzer.js';
 import { evaluateEligibility } from '../services/eligibilityEngine.js';
 import {
+  generateInterviewPrepBrief,
   generateOutreachDraft,
+  generateTailoredBullets,
   generateTailoredPitch,
   type PitchTone,
 } from '../services/pitchService.js';
@@ -190,6 +192,118 @@ router.get('/logs', requireAuth, async (req, res) => {
   } catch (err) {
     console.error('Get logs error:', err);
     res.status(500).json({ error: 'Failed to fetch execution logs' });
+  }
+});
+
+function escapeCsvCell(val: unknown): string {
+  const s = String(val ?? '');
+  if (/[",\r\n]/.test(s)) {
+    return `"${s.replace(/"/g, '""')}"`;
+  }
+  return s;
+}
+
+router.get('/export.csv', requireAuth, async (req, res) => {
+  try {
+    const { rows } = await db.query<JoinedAppRow>(
+      `SELECT
+        a.*,
+        j.primary_platform, j.sources, j.company_name, j.company_domain, j.company_logo_color,
+        j.company_logo, j.title, j.opportunity_type, j.work_mode, j.locations,
+        j.compensation, j.posted_at, j.expires_at, j.verified_apply_url, j.description_snippet,
+        j.required_skills, j.min_cgpa, j.eligible_batches
+       FROM public.applications a
+       JOIN public.job_listings j ON j.id = a.job_id
+       WHERE a.user_id = $1 AND a.status <> 'Dismissed'
+       ORDER BY a.last_status_change_at DESC, a.created_at DESC`,
+      [req.user!.id]
+    );
+
+    const header = [
+      'Company',
+      'Role',
+      'Platform',
+      'Type',
+      'Work Mode',
+      'Location',
+      'Compensation',
+      'Status',
+      'Interview Round',
+      'Match Score (%)',
+      'Apply Method',
+      'Applied At',
+      'Verified Apply URL',
+    ];
+    const lines = [header.join(',')];
+    for (const r of rows) {
+      lines.push(
+        [
+          r.company_name,
+          r.title,
+          formatPlatformDisplay(r.primary_platform),
+          formatOppTypeDisplay(r.opportunity_type),
+          formatWorkModeDisplay(r.work_mode),
+          (r.locations || []).join(' | '),
+          r.compensation,
+          r.status,
+          r.interview_round || 0,
+          r.match_score,
+          r.apply_method,
+          r.applied_at || '',
+          r.verified_apply_url || '',
+        ]
+          .map(escapeCsvCell)
+          .join(',')
+      );
+    }
+
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', 'attachment; filename="rolesync-applications.csv"');
+    res.send(lines.join('\r\n'));
+  } catch (err) {
+    console.error('Export CSV error:', err);
+    res.status(500).json({ error: 'Failed to export applications CSV' });
+  }
+});
+
+router.get('/:id/prep-brief', requireAuth, async (req, res) => {
+  try {
+    const userId = req.user!.id;
+    const [appRes, profileRes] = await Promise.all([
+      db.query<JoinedAppRow>(
+        `SELECT a.*,
+                j.primary_platform, j.sources, j.company_name, j.company_domain, j.company_logo_color,
+                j.company_logo, j.title, j.opportunity_type, j.work_mode, j.locations, j.compensation,
+                j.min_cgpa, j.no_active_backlogs_required, j.eligible_batches,
+                j.required_skills, j.verified_apply_url, j.description_snippet, j.posted_at, j.expires_at
+         FROM public.applications a
+         JOIN public.job_listings j ON j.id = a.job_id
+         WHERE a.id = $1 AND a.user_id = $2`,
+        [req.params.id, userId]
+      ),
+      db.query<UserProfile>(`SELECT * FROM public.user_profiles WHERE user_id = $1`, [userId]),
+    ]);
+
+    const row = appRes.rows[0];
+    const profile = profileRes.rows[0];
+    if (!row || !profile) {
+      res.status(404).json({ error: 'Application or profile not found' });
+      return;
+    }
+
+    const jobStub = {
+      ...row,
+      company_name: row.company_name,
+      title: row.title,
+    } as unknown as JobListing;
+    const eligibility = row.eligibility_breakdown || evaluateEligibility(jobStub, profile);
+    const brief = await generateInterviewPrepBrief(profile, jobStub, eligibility);
+    const tailoredBullets = generateTailoredBullets(profile, jobStub, eligibility);
+
+    res.json({ brief, tailoredBullets });
+  } catch (err) {
+    console.error('Prep brief error:', err);
+    res.status(500).json({ error: 'Failed to generate interview prep brief' });
   }
 });
 
@@ -568,10 +682,12 @@ router.get('/preview-payload/:jobId', requireAuth, async (req, res) => {
     const profile = profileRes.rows[0];
     const job = jobRes.rows[0];
     const eligibility = evaluateEligibility(job, profile);
-    const [pitch, outreachDraft] = await Promise.all([
+    const [pitch, outreachDraft, interviewPrep] = await Promise.all([
       generateTailoredPitch(req.user!, profile, job, eligibility),
       generateOutreachDraft(req.user!, profile, job, eligibility),
+      generateInterviewPrepBrief(profile, job, eligibility),
     ]);
+    const tailoredBullets = generateTailoredBullets(profile, job, eligibility);
     const payload = buildStandardApplicationPayload(
       req.user!,
       profile,
@@ -579,7 +695,7 @@ router.get('/preview-payload/:jobId', requireAuth, async (req, res) => {
       pitch,
       mapQaAnswersForPayload(qaEntries)
     );
-    res.json({ payload, pitch, outreachDraft });
+    res.json({ payload, pitch, outreachDraft, tailoredBullets, interviewPrep });
   } catch {
     res.status(500).json({ error: 'Failed to generate payload preview' });
   }

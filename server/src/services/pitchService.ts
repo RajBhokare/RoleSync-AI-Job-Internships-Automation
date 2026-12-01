@@ -1,5 +1,11 @@
 import { env } from '../config/env.js';
-import type { EligibilityBreakdown, JobListing, User, UserProfile } from '../types/domain.js';
+import type {
+  EligibilityBreakdown,
+  InterviewPrepBrief,
+  JobListing,
+  User,
+  UserProfile,
+} from '../types/domain.js';
 
 export type PitchTone = 'concise' | 'technical' | 'direct';
 
@@ -140,4 +146,97 @@ export async function generateOutreachDraft(
   );
 
   return aiDraft || fallbackLines;
+}
+
+export function generateTailoredBullets(
+  profile: UserProfile,
+  job: Pick<JobListing, 'title' | 'company_name' | 'required_skills'>,
+  eligibility: EligibilityBreakdown
+): string[] {
+  const matched = eligibility.matchedSkills.slice(0, 4);
+  const stackStr = matched.join(', ') || profile.skills.slice(0, 3).join(', ') || 'full-stack workflows';
+  const bullets: string[] = [];
+
+  for (const proj of (profile.projects || []).slice(0, 2)) {
+    const overlap = (proj.techStack || []).filter((t) =>
+      matched.some((m) => m.toLowerCase() === t.toLowerCase())
+    );
+    const highlighted = overlap.length > 0 ? overlap.join(', ') : stackStr;
+    bullets.push(
+      `Engineered ${proj.name} utilizing ${highlighted} — ${proj.description.replace(/\.$/, '')}, directly relevant to ${job.company_name}'s ${job.title} workflow.`
+    );
+  }
+
+  for (const exp of (profile.experience || []).slice(0, 1)) {
+    bullets.push(
+      `${exp.title} at ${exp.company} (${exp.duration}): ${exp.highlights.replace(/\.$/, '')} (applying ${stackStr} fundamentals).`
+    );
+  }
+
+  if (bullets.length === 0) {
+    bullets.push(
+      `Delivered modular ${job.title.toLowerCase()} modules using ${stackStr} with clean REST APIs, typed schemas, and automated verification.`
+    );
+  }
+
+  return bullets.slice(0, 3);
+}
+
+export async function generateInterviewPrepBrief(
+  profile: UserProfile,
+  job: Pick<JobListing, 'title' | 'company_name' | 'required_skills' | 'description_snippet'>,
+  eligibility: EligibilityBreakdown
+): Promise<InterviewPrepBrief> {
+  const stack = job.required_skills?.length ? job.required_skills : eligibility.matchedSkills;
+  const focusTopics = [
+    ...stack.slice(0, 3).map((s) => `${s} architecture & practical debugging`),
+    'Data structures, concurrency, and API edge cases',
+    eligibility.missingSkills[0]
+      ? `Quick ramp-up: ${eligibility.missingSkills[0]} core concepts`
+      : 'Deep dive into your primary project trade-offs',
+  ].slice(0, 4);
+
+  const fallbackBrief: InterviewPrepBrief = {
+    company: job.company_name,
+    role: job.title,
+    focusTopics,
+    technicalQuestions: [
+      `Walk through architecture & latency bottlenecks in ${profile.projects?.[0]?.name || 'your primary engineering project'}.`,
+      `How would you design reliable error handling and rate limiting for a ${stack[0] || 'Node.js'} service at ${job.company_name}?`,
+      `Explain testing, schema validation, and debugging workflows across ${stack.slice(0, 2).join(' + ') || 'your stack'}.`,
+    ],
+    questionsToAsk: [
+      `What will success look like in the first 30–60 days for the ${job.title} role at ${job.company_name}?`,
+      `How does the ${job.company_name} team balance delivery speed with reliability and code review rigor?`,
+    ],
+    preparationTip: eligibility.missingSkills.length
+      ? `Prioritize reviewing ${eligibility.missingSkills.slice(0, 2).join(' and ')} fundamentals ahead of screening.`
+      : `Your ${eligibility.matchedSkills.slice(0, 3).join(', ')} alignment is strong — lead with measurable latency/reliability numbers from past work.`,
+  };
+
+  const aiRaw = await callConfiguredLlm(
+    'Return strict valid JSON only with keys: focusTopics (string[]), technicalQuestions (string[]), questionsToAsk (string[]), preparationTip (string). Base strictly on provided role & real candidate projects.',
+    `Company: ${job.company_name}\nRole: ${job.title}\nRequired Stack: ${stack.join(', ')}\nMatched: ${eligibility.matchedSkills.join(', ')}\nMissing: ${eligibility.missingSkills.join(', ')}\nTop Project: ${profile.projects?.[0]?.name || 'N/A'} — ${profile.projects?.[0]?.description || ''}`
+  );
+
+  if (aiRaw) {
+    try {
+      const cleaned = aiRaw.replace(/^```json\s*/i, '').replace(/```\s*$/, '').trim();
+      const parsed = JSON.parse(cleaned) as Partial<InterviewPrepBrief>;
+      if (Array.isArray(parsed.focusTopics) && Array.isArray(parsed.technicalQuestions)) {
+        return {
+          company: job.company_name,
+          role: job.title,
+          focusTopics: parsed.focusTopics.slice(0, 4),
+          technicalQuestions: parsed.technicalQuestions.slice(0, 3),
+          questionsToAsk: (parsed.questionsToAsk || fallbackBrief.questionsToAsk).slice(0, 2),
+          preparationTip: parsed.preparationTip || fallbackBrief.preparationTip,
+        };
+      }
+    } catch {
+      // fall back cleanly
+    }
+  }
+
+  return fallbackBrief;
 }

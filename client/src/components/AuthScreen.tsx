@@ -1,15 +1,21 @@
 import { useState } from 'react';
 import { motion } from 'framer-motion';
-import { ArrowRight, CheckCircle2, Lock, Mail, User as UserIcon } from 'lucide-react';
+import { ArrowLeft, ArrowRight, CheckCircle2, Lock, Mail, User as UserIcon } from 'lucide-react';
 import { apiFetch, setAuthToken } from '../lib/api';
 import { BrandLogo } from './ui/BrandLogo';
 
 interface AuthScreenProps {
+  initialMode?: 'login' | 'register';
+  onBackToLanding?: () => void;
   onAuthenticated: () => Promise<void>;
 }
 
-export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
-  const [mode, setMode] = useState<'login' | 'register'>('login');
+export function AuthScreen({
+  initialMode = 'login',
+  onBackToLanding,
+  onAuthenticated,
+}: AuthScreenProps) {
+  const [mode, setMode] = useState<'login' | 'register'>(initialMode);
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -81,11 +87,23 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
           transition={{ duration: 0.2, ease: 'easeOut' }}
           className="lg:col-span-6 space-y-6"
         >
-          <div className="inline-flex items-center gap-2.5">
-            <BrandLogo className="w-7 h-7" />
-            <span className="text-base font-semibold tracking-tight text-zinc-900 dark:text-zinc-100">
-              RoleSync
-            </span>
+          <div className="flex items-center justify-between">
+            <div className="inline-flex items-center gap-2.5">
+              <BrandLogo className="w-7 h-7" />
+              <span className="text-base font-semibold tracking-tight text-zinc-900 dark:text-zinc-100">
+                RoleSync
+              </span>
+            </div>
+            {onBackToLanding && (
+              <button
+                type="button"
+                onClick={onBackToLanding}
+                className="px-2.5 py-1 rounded-lg btn-secondary text-xs inline-flex items-center gap-1"
+              >
+                <ArrowLeft className="w-3 h-3" />
+                Overview
+              </button>
+            )}
           </div>
 
           <h1 className="text-3xl sm:text-4xl font-semibold tracking-tight text-zinc-900 dark:text-zinc-100 leading-[1.15]">

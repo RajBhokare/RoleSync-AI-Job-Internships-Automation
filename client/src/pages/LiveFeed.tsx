@@ -6,6 +6,7 @@ import {
   EyeOff,
   Filter,
   Flag,
+  Flame,
   Layers,
   MapPin,
   Plus,
@@ -13,6 +14,7 @@ import {
   RotateCcw,
   Search,
   ShieldCheck,
+  Star,
 } from 'lucide-react';
 import { PlatformBadge, StatusPill } from '../components/PlatformBadge';
 import { JobDetailDrawer } from '../components/JobDetailDrawer';
@@ -23,6 +25,8 @@ import type { EnrichedJob, LiveFeedResponse, PlatformSlug } from '../types';
 
 interface LiveFeedProps {
   externalSyncing?: boolean;
+  watchlistCompanies?: string[];
+  onToggleWatchlist?: (companyName: string) => Promise<void>;
   onApplied: () => Promise<void>;
   onOpenApplication: (appId: string) => void;
   onToast: (
@@ -89,6 +93,8 @@ function workModeLabel(mode: EnrichedJob['work_mode']): string {
 
 export function LiveFeed({
   externalSyncing = false,
+  watchlistCompanies = [],
+  onToggleWatchlist,
   onApplied,
   onOpenApplication,
   onToast,
@@ -113,6 +119,7 @@ export function LiveFeed({
   const [queueingId, setQueueingId] = useState<string | null>(null);
   const [reportingId, setReportingId] = useState<string | null>(null);
   const [selectedJob, setSelectedJob] = useState<EnrichedJob | null>(null);
+  const [focusedIdx, setFocusedIdx] = useState<number>(-1);
   const [failedLogos, setFailedLogos] = useState<Record<string, boolean>>({});
 
   const [platform, setPlatform] = useState<'all' | PlatformSlug>('all');
@@ -120,8 +127,10 @@ export function LiveFeed({
   const [workMode, setWorkMode] = useState<'all' | 'remote' | 'hybrid' | 'onsite'>('all');
   const [search, setSearch] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
-  const [sort, setSort] = useState<'newest' | 'expiring_soon'>('newest');
+  const [sort, setSort] = useState<'newest' | 'expiring_soon' | 'priority'>('newest');
   const [hideIneligible, setHideIneligible] = useState(false);
+  const [focusTop10, setFocusTop10] = useState(false);
+  const [watchlistOnly, setWatchlistOnly] = useState(false);
 
   const isScanning = syncing || externalSyncing;
 
@@ -149,15 +158,18 @@ export function LiveFeed({
         type: oppType,
         workMode,
         search: debouncedSearch,
-        sort,
+        sort: focusTop10 ? 'priority' : sort,
         hideIneligible: String(hideIneligible),
-        limit: '60',
+        focusTop10: String(focusTop10),
+        watchlistOnly: String(watchlistOnly),
+        limit: focusTop10 ? '10' : '60',
       });
       const res = await apiFetch<LiveFeedResponse>(`/api/jobs/live?${qs.toString()}`);
       setJobs(res.jobs);
       setTotalCount(res.totalCount);
       setPlatformCounts(res.platformCounts);
       setLastSyncedAt(res.lastSyncedAt);
+      setFocusedIdx((prev) => (prev >= res.jobs.length ? res.jobs.length - 1 : prev));
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Failed to load live feed', 'error');
     } finally {
@@ -167,7 +179,17 @@ export function LiveFeed({
 
   useEffect(() => {
     void fetchLiveFeed();
-  }, [platform, oppType, workMode, debouncedSearch, sort, hideIneligible]);
+  }, [
+    platform,
+    oppType,
+    workMode,
+    debouncedSearch,
+    sort,
+    hideIneligible,
+    focusTop10,
+    watchlistOnly,
+    watchlistCompanies.length,
+  ]);
 
   const handleSyncNow = async () => {
     setSyncing(true);
@@ -241,7 +263,59 @@ export function LiveFeed({
     setDebouncedSearch('');
     setSort('newest');
     setHideIneligible(false);
+    setFocusTop10(false);
+    setWatchlistOnly(false);
   };
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName) || target.isContentEditable)
+      ) {
+        return;
+      }
+
+      if (e.key === 'Escape' && selectedJob) {
+        setSelectedJob(null);
+        return;
+      }
+      if (selectedJob) return;
+
+      const lower = e.key.toLowerCase();
+      if (lower === 'f') {
+        e.preventDefault();
+        setFocusTop10((v) => !v);
+        return;
+      }
+      if (jobs.length === 0) return;
+
+      if (lower === 'j') {
+        e.preventDefault();
+        setFocusedIdx((prev) => (prev < jobs.length - 1 ? prev + 1 : 0));
+      } else if (lower === 'k') {
+        e.preventDefault();
+        setFocusedIdx((prev) => (prev > 0 ? prev - 1 : jobs.length - 1));
+      } else if (e.key === 'Enter' && focusedIdx >= 0 && jobs[focusedIdx]) {
+        e.preventDefault();
+        setSelectedJob(jobs[focusedIdx]);
+      } else if (lower === 'a' && focusedIdx >= 0 && jobs[focusedIdx]) {
+        e.preventDefault();
+        void handleQueueForAutoApply(jobs[focusedIdx]);
+      } else if (lower === 'd' && focusedIdx >= 0 && jobs[focusedIdx]) {
+        e.preventDefault();
+        window.open(jobs[focusedIdx].verified_apply_url, '_blank', 'noopener,noreferrer');
+      } else if (lower === 'x' && focusedIdx >= 0 && jobs[focusedIdx]) {
+        e.preventDefault();
+        void handleReportDeadLink(jobs[focusedIdx]);
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [focusedIdx, jobs, selectedJob]);
 
   const visiblePlatformTabs = CORE_PLATFORM_TABS.filter(
     (tab) => tab.alwaysShow || (platformCounts[tab.slug] ?? 0) > 0 || platform === tab.slug
@@ -326,8 +400,8 @@ export function LiveFeed({
         </div>
 
         {/* Secondary Filter Strip */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-2">
-          <div className="lg:col-span-5 relative">
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex-1 min-w-[210px] relative">
             <Search className="w-3.5 h-3.5 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2" />
             <input
               value={search}
@@ -340,7 +414,7 @@ export function LiveFeed({
           <select
             value={oppType}
             onChange={(e) => setOppType(e.target.value as typeof oppType)}
-            className="lg:col-span-2 px-2.5 py-1.5 rounded-lg input-field text-xs"
+            className="px-2.5 py-1.5 rounded-lg input-field text-xs"
           >
             <option value="all">All Types</option>
             <option value="internship">Internships</option>
@@ -350,9 +424,9 @@ export function LiveFeed({
           <select
             value={workMode}
             onChange={(e) => setWorkMode(e.target.value as typeof workMode)}
-            className="lg:col-span-2 px-2.5 py-1.5 rounded-lg input-field text-xs"
+            className="px-2.5 py-1.5 rounded-lg input-field text-xs"
           >
-            <option value="all">All Work Modes</option>
+            <option value="all">All Modes</option>
             <option value="remote">Remote</option>
             <option value="hybrid">Hybrid</option>
             <option value="onsite">On-Site</option>
@@ -360,17 +434,44 @@ export function LiveFeed({
 
           <select
             value={sort}
-            onChange={(e) => setSort(e.target.value as 'newest' | 'expiring_soon')}
-            className="lg:col-span-1.5 px-2.5 py-1.5 rounded-lg input-field text-xs"
+            onChange={(e) => setSort(e.target.value as typeof sort)}
+            className="px-2.5 py-1.5 rounded-lg input-field text-xs"
           >
             <option value="newest">Newest</option>
+            <option value="priority">Priority Rank</option>
             <option value="expiring_soon">Closing Soon</option>
           </select>
 
           <button
             type="button"
+            onClick={() => setFocusTop10(!focusTop10)}
+            className={`px-2.5 py-1.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 transition-colors ${
+              focusTop10
+                ? 'bg-zinc-900 dark:bg-zinc-100 text-zinc-100 dark:text-zinc-950 border-transparent'
+                : 'btn-secondary'
+            }`}
+          >
+            <Flame className="w-3.5 h-3.5" />
+            Top 10 Focus
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setWatchlistOnly(!watchlistOnly)}
+            className={`px-2.5 py-1.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 transition-colors ${
+              watchlistOnly
+                ? 'bg-indigo-500/10 border-indigo-500/30 text-indigo-500 dark:text-indigo-400'
+                : 'btn-secondary'
+            }`}
+          >
+            <Star className="w-3.5 h-3.5" />
+            Watchlist
+          </button>
+
+          <button
+            type="button"
             onClick={() => setHideIneligible(!hideIneligible)}
-            className={`lg:col-span-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-medium inline-flex items-center justify-center gap-1.5 transition-colors ${
+            className={`px-2.5 py-1.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 transition-colors ${
               hideIneligible
                 ? 'bg-emerald-500/10 border-emerald-500/25 text-emerald-600 dark:text-emerald-400'
                 : 'btn-secondary'
@@ -440,6 +541,10 @@ export function LiveFeed({
               job.eligibility.matchedSkills.map((s) => s.toLowerCase())
             );
             const showImageLogo = Boolean(job.company_logo) && !failedLogos[job.id];
+            const isPinnedWatchlist = watchlistCompanies.some(
+              (c) => c.toLowerCase() === job.company_name.toLowerCase()
+            );
+            const isKeyboardFocused = focusedIdx === idx;
 
             return (
               <motion.div
@@ -447,8 +552,13 @@ export function LiveFeed({
                 initial={{ opacity: 0, y: 8 }}
                 animate={{ opacity: 1, y: 0 }}
                 transition={{ duration: 0.18, ease: 'easeOut', delay: Math.min(idx * 0.015, 0.16) }}
+                onClick={() => setFocusedIdx(idx)}
               >
-                <SpotlightCard className="p-4 h-full">
+                <SpotlightCard
+                  className={`p-4 h-full ${
+                    isKeyboardFocused ? 'ring-1 ring-zinc-400 dark:ring-white/30' : ''
+                  }`}
+                >
                   <div className="space-y-3">
                     {/* Top Row */}
                     <div className="flex items-start justify-between gap-3">
@@ -476,6 +586,35 @@ export function LiveFeed({
                             <span className="text-xs font-medium text-zinc-500 dark:text-zinc-400">
                               {job.company_name}
                             </span>
+                            {onToggleWatchlist && (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  void onToggleWatchlist(job.company_name);
+                                }}
+                                title={
+                                  isPinnedWatchlist
+                                    ? 'Remove from Company Watchlist'
+                                    : 'Pin Company to Watchlist (+8 boost)'
+                                }
+                                className={`p-0.5 rounded transition-colors ${
+                                  isPinnedWatchlist
+                                    ? 'text-amber-400'
+                                    : 'text-zinc-400 hover:text-amber-400'
+                                }`}
+                              >
+                                <Star
+                                  className="w-3 h-3"
+                                  fill={isPinnedWatchlist ? 'currentColor' : 'none'}
+                                />
+                              </button>
+                            )}
+                            {job.eligibility.watchlistBoosted && (
+                              <span className="px-1.5 py-0.5 rounded bg-indigo-500/10 border border-indigo-500/20 text-[10px] font-mono text-indigo-400">
+                                +8 Boost
+                              </span>
+                            )}
                             {(job.sources && job.sources.length > 0
                               ? job.sources
                               : [

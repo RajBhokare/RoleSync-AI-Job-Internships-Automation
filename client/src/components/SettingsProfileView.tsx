@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import { BookMarked, Download, Plus, Save, Shield, UploadCloud, User as UserIcon, X } from 'lucide-react';
+import { BookMarked, Download, Plus, Save, Shield, Star, UploadCloud, User as UserIcon, X } from 'lucide-react';
 import { apiFetch, getResumeDownloadUrl } from '../lib/api';
 import type { ProfileOpportunityType, User, UserProfile, WorkMode } from '../types';
 import { QaVaultSection } from './QaVaultSection';
@@ -36,6 +36,8 @@ export function SettingsProfileView({
   const [workModes, setWorkModes] = useState<WorkMode[]>(profile.work_modes || ['Remote']);
   const [minStipend, setMinStipend] = useState(profile.min_stipend_monthly);
   const [threshold, setThreshold] = useState(profile.auto_apply_threshold);
+  const [watchlist, setWatchlist] = useState<string[]>(profile.watchlist_companies || []);
+  const [watchlistInput, setWatchlistInput] = useState('');
   const [saving, setSaving] = useState(false);
   const [uploading, setUploading] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -62,6 +64,7 @@ export function SettingsProfileView({
           work_modes: workModes,
           min_stipend_monthly: minStipend,
           auto_apply_threshold: threshold,
+          watchlist_companies: watchlist,
         }),
       });
       await onUpdated();
@@ -422,10 +425,85 @@ export function SettingsProfileView({
           </div>
         </div>
 
+        <div className="surface-card rounded-xl p-5 space-y-3">
+          <div className="flex items-center gap-2 text-xs font-semibold text-zinc-900 dark:text-zinc-100">
+            <Star className="w-3.5 h-3.5 text-amber-400" />
+            Company Watchlist (+8 Priority Boost)
+          </div>
+          <p className="text-[11px] text-zinc-500 dark:text-zinc-400 leading-relaxed">
+            Pin target companies to automatically boost their match score and rank them first in your feed.
+          </p>
+          <div className="flex gap-1.5">
+            <input
+              value={watchlistInput}
+              onChange={(e) => setWatchlistInput(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && watchlistInput.trim()) {
+                  e.preventDefault();
+                  const next = Array.from(new Set([...watchlist, watchlistInput.trim()]));
+                  setWatchlist(next);
+                  setWatchlistInput('');
+                  void apiFetch('/api/profile/watchlist', {
+                    method: 'PUT',
+                    body: JSON.stringify({ watchlist_companies: next }),
+                  })
+                    .then(() => onUpdated())
+                    .catch(() => {});
+                }
+              }}
+              placeholder="e.g. Stripe, Postman, Razorpay"
+              className="flex-1 px-2.5 py-1.5 rounded-lg input-field text-xs"
+            />
+            <button
+              type="button"
+              onClick={() => {
+                if (!watchlistInput.trim()) return;
+                const next = Array.from(new Set([...watchlist, watchlistInput.trim()]));
+                setWatchlist(next);
+                setWatchlistInput('');
+                void apiFetch('/api/profile/watchlist', {
+                  method: 'PUT',
+                  body: JSON.stringify({ watchlist_companies: next }),
+                })
+                  .then(() => onUpdated())
+                  .catch(() => {});
+              }}
+              className="px-2.5 py-1.5 rounded-lg btn-secondary text-xs"
+            >
+              Add
+            </button>
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            {watchlist.map((comp) => (
+              <span
+                key={comp}
+                className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-indigo-500/10 border border-indigo-500/20 text-xs text-indigo-400"
+              >
+                {comp}
+                <button
+                  type="button"
+                  onClick={() => {
+                    const next = watchlist.filter((x) => x !== comp);
+                    setWatchlist(next);
+                    void apiFetch('/api/profile/watchlist', {
+                      method: 'PUT',
+                      body: JSON.stringify({ watchlist_companies: next }),
+                    })
+                      .then(() => onUpdated())
+                      .catch(() => {});
+                  }}
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              </span>
+            ))}
+          </div>
+        </div>
+
         <div className="surface-card rounded-xl p-5 space-y-2">
           <div className="flex items-center gap-2 text-xs font-semibold text-zinc-900 dark:text-zinc-100">
             <Shield className="w-3.5 h-3.5 text-emerald-500" />
-            Workspace Security
+            Workspace Isolation
           </div>
           <p className="text-xs text-zinc-500 dark:text-zinc-400 leading-relaxed">
             Your applications, resume files, and OAuth tokens are isolated strictly to your RoleSync account.

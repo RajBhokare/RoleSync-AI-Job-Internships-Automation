@@ -89,6 +89,7 @@ class DatabaseManager implements DbExecutor {
     }
 
     await this.execRaw(`
+      ALTER TABLE public.user_profiles ADD COLUMN IF NOT EXISTS watchlist_companies JSONB NOT NULL DEFAULT '[]'::jsonb;
       ALTER TABLE public.applications ADD COLUMN IF NOT EXISTS interview_round INTEGER NOT NULL DEFAULT 0;
       ALTER TABLE public.applications ADD COLUMN IF NOT EXISTS outreach_draft TEXT NOT NULL DEFAULT '';
       ALTER TABLE public.filtered_emails ADD COLUMN IF NOT EXISTS extracted_deadline TIMESTAMPTZ;
@@ -150,6 +151,7 @@ class DatabaseManager implements DbExecutor {
                   'application_payload',
                   'metadata',
                   'resume_parsed_json',
+                  'watchlist_companies',
                 ].includes(c)
               ) {
                 return JSON.stringify(val);

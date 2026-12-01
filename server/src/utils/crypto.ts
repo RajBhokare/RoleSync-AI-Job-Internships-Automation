@@ -35,7 +35,10 @@ export function decryptSecret(ciphertext: string | null | undefined): string {
 export function normalizeCompany(name: string): string {
   return name
     .toLowerCase()
-    .replace(/\b(inc|llc|ltd|pvt|private|limited|corp|corporation|technologies|technology|labs|india|global)\b/g, '')
+    .replace(
+      /\b(inc|llc|ltd|pvt|private|limited|corp|corporation|technologies|technology|solutions|labs|india|global)\b/g,
+      ''
+    )
     .replace(/[^a-z0-9]/g, '')
     .trim();
 }
@@ -43,6 +46,9 @@ export function normalizeCompany(name: string): string {
 export function normalizeRole(role: string): string {
   return role
     .toLowerCase()
+    .replace(/\bsde\b/g, 'software development engineer')
+    .replace(/\bfe\b/g, 'frontend')
+    .replace(/\bbe\b/g, 'backend')
     .replace(/\b(i|ii|iii|junior|jr|senior|sr|associate|sde-1|sde1|2025|2026|2027)\b/g, '')
     .replace(/[^a-z0-9]/g, '')
     .trim();

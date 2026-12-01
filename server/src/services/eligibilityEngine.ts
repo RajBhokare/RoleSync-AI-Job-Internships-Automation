@@ -4,40 +4,11 @@ import type {
   JobListing,
   UserProfile,
 } from '../types/domain.js';
-
-const SKILL_ALIASES: Record<string, string> = {
-  js: 'javascript',
-  ecmascript: 'javascript',
-  ts: 'typescript',
-  reactjs: 'react',
-  'react.js': 'react',
-  nextjs: 'next.js',
-  nodejs: 'node.js',
-  node: 'node.js',
-  expressjs: 'express.js',
-  express: 'express.js',
-  postgres: 'postgresql',
-  psql: 'postgresql',
-  mongo: 'mongodb',
-  tailwindcss: 'tailwind css',
-  tailwind: 'tailwind css',
-  k8s: 'kubernetes',
-  ml: 'machine learning',
-  ai: 'llms',
-  'generative ai': 'llms',
-  genai: 'llms',
-  cpp: 'c++',
-  golang: 'go',
-  dsa: 'data structures & algorithms',
-  rest: 'rest apis',
-  restful: 'rest apis',
-  'ui/ux design': 'ui/ux',
-  ux: 'ui/ux',
-};
+import { normalizeCompany } from '../utils/crypto.js';
+import { buildCanonicalSkillSet, canonicalizeSkill } from './skillTaxonomy.js';
 
 export function normalizeSkill(skill: string): string {
-  const cleaned = skill.trim().toLowerCase();
-  return SKILL_ALIASES[cleaned] || cleaned;
+  return canonicalizeSkill(skill);
 }
 
 function workModeDisplay(mode: JobListing['work_mode']): string {
@@ -50,7 +21,7 @@ export function evaluateEligibility(
   job: JobListing,
   profile: UserProfile
 ): EligibilityBreakdown {
-  const userSkillsSet = new Set((profile.skills || []).map(normalizeSkill));
+  const userSkillsSet = buildCanonicalSkillSet(profile.skills || []);
   const required = job.required_skills || [];
 
   const matchedSkills: string[] = [];
@@ -133,13 +104,50 @@ export function evaluateEligibility(
     (compensationMatched ? 5 : 0); // max 15
 
   const isEligible = cgpaPassed && backlogPassed && batchMatched && opportunityTypeMatched;
+  const ageHours = Math.max(
+    0,
+    (Date.now() - new Date(job.posted_at || Date.now()).getTime()) / 3_600_000
+  );
+  const freshnessFactor = Math.exp(-ageHours / 48);
+
+  const watchlistSet = new Set(
+    (profile.watchlist_companies || []).map((c) => normalizeCompany(c)).filter(Boolean)
+  );
+  const jobCompanyNorm = normalizeCompany(job.company_name);
+  const watchlistBoosted = Boolean(jobCompanyNorm && watchlistSet.has(jobCompanyNorm));
+
   const rawScore = Math.round(skillsScore + eligibilityScore + logisticsScore + alignmentScore);
-  const matchScore = isEligible
+  const baseMatch = isEligible
     ? Math.min(100, Math.max(0, rawScore))
     : Math.min(64, Math.max(10, rawScore));
+  const matchScore = watchlistBoosted ? Math.min(100, baseMatch + 8) : baseMatch;
+
+  const compositePriorityScore = Math.min(
+    100,
+    Math.round(
+      reqRatio * 50 +
+        (roleAligned ? 20 : 8) +
+        freshnessFactor * 15 +
+        (workModeMatched ? 8 : 0) +
+        (cityAligned ? 4 : 0) +
+        (compensationMatched ? 3 : 0) +
+        (watchlistBoosted ? 8 : 0)
+    )
+  );
+
+  const eligibilityStatus: 'eligible' | 'partial' | 'ineligible' = !isEligible
+    ? 'ineligible'
+    : workModeMatched && missingSkills.length <= 1
+      ? 'eligible'
+      : 'partial';
 
   const badges: EligibilityBadge[] = [];
   const reasons: string[] = [];
+
+  if (watchlistBoosted) {
+    badges.push({ label: 'Watchlist +8', tone: 'indigo' });
+    reasons.push(`${job.company_name} is on your priority Company Watchlist (+8 score boost).`);
+  }
 
   if (isEligible && missingSkills.length === 0) {
     badges.push({ label: '100% Eligible', tone: 'emerald' });
@@ -201,6 +209,9 @@ export function evaluateEligibility(
 
   return {
     matchScore,
+    compositePriorityScore,
+    eligibilityStatus,
+    watchlistBoosted,
     isEligible,
     cgpaPassed,
     backlogPassed,

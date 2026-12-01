@@ -16,6 +16,7 @@ import { mapUnstopItemToCandidate } from '../services/ingestion/unstopAdapter.js
 import { upsertJobListing } from '../services/ingestion/upsertJobListing.js';
 import { normalizeApplyUrl, verifyAndNormalizeApplyUrl } from '../services/ingestion/urlVerifier.js';
 import type { JobListing, UserProfile } from '../types/domain.js';
+import { normalizeCompany, normalizeRole } from '../utils/crypto.js';
 
 let server: http.Server;
 let baseUrl = '';
@@ -406,7 +407,18 @@ describe('RoleSync Eligibility, Honest ATS Diff & Career Email Deadline Extracti
 
     const lowCgpaRes = evaluateEligibility({ ...baseJob, min_cgpa: 8.8 }, baseProfile);
     assert.equal(lowCgpaRes.isEligible, false);
+    assert.equal(lowCgpaRes.eligibilityStatus, 'ineligible');
     assert.ok(lowCgpaRes.matchScore <= 64);
+
+    // Watchlist boost (+8) & canonical skill synonyms + corporate/role normalization
+    const watchRes = evaluateEligibility(
+      { ...baseJob, required_skills: ['React', 'Docker'] },
+      { ...baseProfile, watchlist_companies: ['Stripe'] }
+    );
+    assert.equal(watchRes.watchlistBoosted, true);
+    assert.ok((watchRes.compositePriorityScore ?? 0) > 50);
+    assert.equal(normalizeCompany('Stripe Solutions Pvt Ltd'), 'stripe');
+    assert.equal(normalizeRole('SDE Intern'), 'softwaredevelopmentengineerintern');
 
     const ats = analyzeAtsKeywords(baseJob, baseProfile);
     assert.ok(ats.matchedKeywords.includes('React'));
@@ -414,7 +426,7 @@ describe('RoleSync Eligibility, Honest ATS Diff & Career Email Deadline Extracti
     assert.ok(ats.missingKeywords.includes('Redis'));
   });
 
-  it('excludes OTP/promo noise and extracts OA deadlines and action links', async () => {
+  it('excludes OTP/promo noise and extracts OA deadlines and explicit calendar dates', async () => {
     const promo = await classifyCareerEmail(
       {
         gmailMessageId: 'n1',
@@ -446,6 +458,23 @@ describe('RoleSync Eligibility, Honest ATS Diff & Career Email Deadline Extracti
     assert.equal(oa.category, 'OA_ASSESSMENT');
     assert.ok(oa.extractedDeadline);
     assert.equal(oa.actionLink, 'https://www.hackerrank.com/tests/rzp-oa');
+
+    const explicitCal = await classifyCareerEmail(
+      {
+        gmailMessageId: 'c2',
+        senderName: 'Stripe Talent',
+        senderEmail: 'talent@stripe.com',
+        subject: 'Stripe Online Assessment',
+        snippet: 'Complete test',
+        bodyText:
+          'Please finish your Codility coding test before Dec 12, 11:59 PM.',
+        receivedAt: new Date('2026-12-01T10:00:00Z').toISOString(),
+      },
+      ['Stripe']
+    );
+    assert.equal(explicitCal.isCareerEmail, true);
+    assert.ok(explicitCal.extractedDeadline);
+    assert.ok(explicitCal.deadlineLabel?.includes('Dec 12'));
   });
 });
 
@@ -542,14 +571,34 @@ describe('End-to-End Multi-Tenant API, Q&A Vault, Deadlines, Analytics & Live Fe
       assert.ok(j.atsAnalysis);
     }
 
-    // Preview payload includes injected Q&A Vault answers & outreach draft
+    // Preview payload includes injected Q&A Vault answers, tailored bullets, interview prep & outreach draft
     const preview = await reqJson<{
       payload: { qaAnswers: Record<string, string> };
       outreachDraft: string;
+      tailoredBullets: string[];
+      interviewPrep: { focusTopics: string[]; technicalQuestions: string[] };
     }>(`/api/applications/preview-payload/${liveFeed.data.jobs[0].id}`, { token: aliceToken });
     assert.equal(preview.status, 200);
     assert.ok(Object.keys(preview.data.payload.qaAnswers).length >= 5);
     assert.ok(preview.data.outreachDraft.length > 20);
+    assert.ok(preview.data.tailoredBullets.length >= 1);
+    assert.ok(preview.data.interviewPrep.focusTopics.length >= 2);
+
+    // Watchlist toggle + Focus Top 10 filtering
+    const watchPut = await reqJson<{ watchlist_companies: string[] }>('/api/profile/watchlist', {
+      method: 'PUT',
+      token: aliceToken,
+      body: JSON.stringify({ watchlist_companies: ['Postman'] }),
+    });
+    assert.equal(watchPut.status, 200);
+    assert.ok(watchPut.data.watchlist_companies.includes('Postman'));
+
+    const top10Res = await reqJson<{ jobs: Array<{ id: string }> }>(
+      '/api/jobs/live?focusTop10=true&watchlistOnly=true',
+      { token: aliceToken }
+    );
+    assert.equal(top10Res.status, 200);
+    assert.ok(top10Res.data.jobs.length <= 10);
 
     // Report Dead Link hides the listing immediately via POST /api/jobs/:id/mark-expired
     const targetId = liveFeed.data.jobs[0].id;
@@ -634,5 +683,23 @@ describe('End-to-End Multi-Tenant API, Q&A Vault, Deadlines, Analytics & Live Fe
     assert.equal(analyticsRes.status, 200);
     assert.ok(analyticsRes.data.funnel.length >= 5);
     assert.ok(analyticsRes.data.platformBreakdown.length >= 1);
+
+    // CSV export & Interview Prep Brief endpoint
+    const appsList = await reqJson<{ applications: Array<{ id: string }> }>('/api/applications', {
+      token: aliceToken,
+    });
+    const prepRes = await reqJson<{ brief: { technicalQuestions: string[] }; tailoredBullets: string[] }>(
+      `/api/applications/${appsList.data.applications[0].id}/prep-brief`,
+      { token: aliceToken }
+    );
+    assert.equal(prepRes.status, 200);
+    assert.ok(prepRes.data.brief.technicalQuestions.length >= 2);
+
+    const csvRes = await fetch(`${baseUrl}/api/applications/export.csv`, {
+      headers: { Authorization: `Bearer ${aliceToken}` },
+    });
+    const csvText = await csvRes.text();
+    assert.equal(csvRes.status, 200);
+    assert.ok(csvText.startsWith('Company,Role,Platform'));
   });
 });

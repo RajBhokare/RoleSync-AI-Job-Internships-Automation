@@ -5,6 +5,7 @@ import {
   Briefcase,
   ChevronUp,
   Kanban,
+  Keyboard,
   LogOut,
   Mail,
   Menu,
@@ -27,8 +28,10 @@ import { AutoApplyQueueView } from './components/AutoApplyQueueView';
 import { CareerInboxView } from './components/CareerInboxView';
 import { CommandPalette, type NavTab } from './components/CommandPalette';
 import { KpiSummaryBar } from './components/KpiSummaryBar';
+import { LandingPage } from './components/LandingPage';
 import { OnboardingWizard } from './components/OnboardingWizard';
 import { SettingsProfileView } from './components/SettingsProfileView';
+import { ShortcutsModal } from './components/ShortcutsModal';
 import { UrgentDeadlineBanner } from './components/UrgentDeadlineBanner';
 import { BrandLogo } from './components/ui/BrandLogo';
 import { apiFetch, clearAuthToken, getAuthToken, setAuthToken } from './lib/api';
@@ -76,8 +79,21 @@ export default function App() {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [userPopoverOpen, setUserPopoverOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [unauthView, setUnauthView] = useState<'landing' | 'auth'>(() =>
+    window.location.pathname.startsWith('/auth') || window.location.pathname.startsWith('/app')
+      ? 'auth'
+      : 'landing'
+  );
+  const [authInitialMode, setAuthInitialMode] = useState<'login' | 'register'>('login');
+  const [demoBusy, setDemoBusy] = useState(false);
 
-  const [activeTab, setActiveTab] = useState<NavTab>('feed');
+  const [activeTab, setActiveTab] = useState<NavTab>(() => {
+    const seg = window.location.pathname.replace(/^\/app\/?/, '').split('/')[0] as NavTab;
+    return ['feed', 'queue', 'tracker', 'inbox', 'analytics', 'settings'].includes(seg)
+      ? seg
+      : 'feed';
+  });
   const [trackerStatusFilter, setTrackerStatusFilter] = useState('All');
   const [selectedApplicationId, setSelectedApplicationId] = useState<string | null>(null);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -95,6 +111,18 @@ export default function App() {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         setPaletteOpen((prev) => !prev);
+        return;
+      }
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName) || target.isContentEditable)
+      ) {
+        return;
+      }
+      if (e.key === '?' && !e.metaKey && !e.ctrlKey) {
+        e.preventDefault();
+        setShortcutsOpen((prev) => !prev);
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -162,13 +190,34 @@ export default function App() {
     const urlTab = params.get('tab') as NavTab | null;
     if (oauthToken) {
       setAuthToken(oauthToken);
-      window.history.replaceState({}, '', '/');
+      window.history.replaceState({}, '', `/app/${urlTab || 'feed'}`);
     }
     if (urlTab && ['feed', 'queue', 'tracker', 'inbox', 'analytics', 'settings'].includes(urlTab)) {
       setActiveTab(urlTab);
     }
     void loadWorkspace();
+
+    const onPopState = () => {
+      const seg = window.location.pathname.replace(/^\/app\/?/, '').split('/')[0] as NavTab;
+      if (['feed', 'queue', 'tracker', 'inbox', 'analytics', 'settings'].includes(seg)) {
+        setActiveTab(seg);
+      } else if (window.location.pathname.startsWith('/auth')) {
+        setUnauthView('auth');
+      } else {
+        setUnauthView('landing');
+      }
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
   }, [loadWorkspace]);
+
+  const navigateTab = useCallback((tab: NavTab) => {
+    setActiveTab(tab);
+    const targetPath = `/app/${tab}`;
+    if (window.location.pathname !== targetPath) {
+      window.history.pushState({}, '', targetPath);
+    }
+  }, []);
 
   const handleLogout = () => {
     clearAuthToken();
@@ -177,6 +226,8 @@ export default function App() {
     setApplications([]);
     setKpis(EMPTY_KPIS);
     setUserPopoverOpen(false);
+    setUnauthView('landing');
+    window.history.pushState({}, '', '/');
   };
 
   const handleQuickPauseToggle = async () => {
@@ -255,6 +306,45 @@ export default function App() {
     }
   };
 
+  const handleToggleWatchlist = async (companyName: string) => {
+    if (!profile) return;
+    try {
+      const res = await apiFetch<{ profile: UserProfile; watchlist_companies: string[] }>(
+        '/api/profile/watchlist',
+        {
+          method: 'PUT',
+          body: JSON.stringify({ toggleCompany: companyName }),
+        }
+      );
+      setProfile(res.profile);
+      const pinned = res.watchlist_companies.some(
+        (c) => c.toLowerCase() === companyName.toLowerCase()
+      );
+      showToast(
+        pinned
+          ? `Pinned ${companyName} to Company Watchlist (+8 boost).`
+          : `Removed ${companyName} from Company Watchlist.`,
+        'info'
+      );
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Watchlist update failed', 'error');
+    }
+  };
+
+  const handleLaunchDemoFromLanding = async () => {
+    setDemoBusy(true);
+    try {
+      const res = await apiFetch<{ token: string }>('/api/auth/demo', { method: 'POST' });
+      setAuthToken(res.token);
+      window.history.pushState({}, '', '/app/feed');
+      await loadWorkspace();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Failed to start demo workspace', 'error');
+    } finally {
+      setDemoBusy(false);
+    }
+  };
+
   if (booting) {
     return (
       <div className="min-h-screen bg-[#FAFAFA] dark:bg-[#09090B] flex items-center justify-center">
@@ -267,7 +357,32 @@ export default function App() {
   }
 
   if (!user || !profile) {
-    return <AuthScreen onAuthenticated={loadWorkspace} />;
+    if (unauthView === 'landing') {
+      return (
+        <LandingPage
+          demoBusy={demoBusy}
+          onGetStarted={(mode) => {
+            setAuthInitialMode(mode);
+            setUnauthView('auth');
+            window.history.pushState({}, '', '/auth');
+          }}
+          onLaunchDemo={handleLaunchDemoFromLanding}
+        />
+      );
+    }
+    return (
+      <AuthScreen
+        initialMode={authInitialMode}
+        onBackToLanding={() => {
+          setUnauthView('landing');
+          window.history.pushState({}, '', '/');
+        }}
+        onAuthenticated={async () => {
+          window.history.pushState({}, '', '/app/feed');
+          await loadWorkspace();
+        }}
+      />
+    );
   }
 
   if (!user.onboarding_completed) {
@@ -334,7 +449,7 @@ export default function App() {
                   key={item.id}
                   type="button"
                   onClick={() => {
-                    setActiveTab(item.id);
+                    navigateTab(item.id);
                     setMobileMenuOpen(false);
                   }}
                   title={collapsed ? item.label : undefined}
@@ -505,6 +620,15 @@ export default function App() {
             <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
+                onClick={() => setShortcutsOpen(true)}
+                title="Keyboard Shortcuts (?)"
+                className="hidden sm:inline-flex items-center justify-center p-1.5 rounded-lg surface-card hover:border-zinc-300 dark:hover:border-white/[0.16] text-zinc-500 dark:text-zinc-400 transition-colors"
+              >
+                <Keyboard className="w-3.5 h-3.5" />
+              </button>
+
+              <button
+                type="button"
                 onClick={() => setPaletteOpen(true)}
                 className="hidden sm:inline-flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg surface-card hover:border-zinc-300 dark:hover:border-white/[0.16] text-xs text-zinc-500 dark:text-zinc-400 transition-colors"
               >
@@ -602,14 +726,14 @@ export default function App() {
           {/* Dynamic Urgent OA & Interview Deadline Countdown Banner (<72h) */}
           <UrgentDeadlineBanner
             deadlines={urgentDeadlines}
-            onOpenInbox={() => setActiveTab('inbox')}
+            onOpenInbox={() => navigateTab('inbox')}
           />
 
           {/* Compact Single-Row KPI Ribbon */}
           <KpiSummaryBar
             kpis={kpis}
             onSelectTarget={(tab, statusFilter) => {
-              setActiveTab(tab);
+              navigateTab(tab);
               if (statusFilter) setTrackerStatusFilter(statusFilter);
             }}
           />
@@ -618,6 +742,8 @@ export default function App() {
           {activeTab === 'feed' && (
             <LiveFeed
               externalSyncing={runningScan}
+              watchlistCompanies={profile.watchlist_companies || []}
+              onToggleWatchlist={handleToggleWatchlist}
               onApplied={loadWorkspace}
               onOpenApplication={(id) => setSelectedApplicationId(id)}
               onToast={showToast}
@@ -685,13 +811,16 @@ export default function App() {
         applications={applications}
         profile={profile}
         theme={theme}
-        onNavigate={(tab) => setActiveTab(tab)}
+        onNavigate={(tab) => navigateTab(tab)}
         onSyncLive={handleSyncLiveOnly}
         onRunScan={handleRunScan}
         onTogglePause={handleQuickPauseToggle}
         onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
         onOpenApplication={(id) => setSelectedApplicationId(id)}
       />
+
+      {/* Keyboard Shortcuts Cheat-Sheet Modal (?) */}
+      <ShortcutsModal open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
 
       {/* Optimistic Toast Notification with Undo */}
       <AnimatePresence>

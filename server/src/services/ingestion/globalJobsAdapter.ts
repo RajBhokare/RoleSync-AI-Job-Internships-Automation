@@ -440,7 +440,7 @@ export async function fetchGlobalJobsLive(userTargetDomains?: string[]): Promise
     const verified = (
       await runWithConcurrency<IngestedJobCandidate, IngestedJobCandidate | null>(
         rawCandidates.slice(0, 25),
-        5,
+        8,
         async (cand) => {
           const check = await verifyAndNormalizeApplyUrl(cand.apply_url, cand.platform);
           if (!check) return null;
@@ -486,7 +486,7 @@ export async function fetchGlobalJobsLive(userTargetDomains?: string[]): Promise
 
   const verifiedResults = await runWithConcurrency<IngestedJobCandidate, IngestedJobCandidate | null>(
     combinedRaw,
-    6,
+    8,
     async (cand) => {
       const check = await verifyAndNormalizeApplyUrl(cand.apply_url, cand.platform);
       if (!check) return null;

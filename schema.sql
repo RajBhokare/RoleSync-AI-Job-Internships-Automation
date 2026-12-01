@@ -89,6 +89,7 @@ CREATE TABLE IF NOT EXISTS public.user_profiles (
   automation_mode TEXT NOT NULL DEFAULT 'auto_apply' CHECK (automation_mode IN ('auto_apply', 'queue_approval')),
   auto_apply_threshold INTEGER NOT NULL DEFAULT 85 CHECK (auto_apply_threshold BETWEEN 50 AND 100),
   auto_apply_paused BOOLEAN NOT NULL DEFAULT FALSE,
+  watchlist_companies JSONB NOT NULL DEFAULT '[]'::jsonb,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
