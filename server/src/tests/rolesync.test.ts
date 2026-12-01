@@ -4,6 +4,7 @@ import { after, before, describe, it } from 'node:test';
 import { createApp } from '../app.js';
 import { env } from '../config/env.js';
 import { db } from '../db/client.js';
+import { analyzeAtsKeywords } from '../services/atsAnalyzer.js';
 import { classifyCareerEmail } from '../services/emailClassifierService.js';
 import { evaluateEligibility } from '../services/eligibilityEngine.js';
 import { isTechRelevantListing } from '../services/ingestion/domainFilter.js';
@@ -61,7 +62,7 @@ before(async () => {
     required_skills: ['React', 'TypeScript', 'Node.js', 'PostgreSQL'],
     min_cgpa: 7.5,
     eligible_batches: ['2026', '2027'],
-    description_snippet: 'Build React & TypeScript payment tools.',
+    description_snippet: 'Build React & TypeScript payment tools with Redis caching.',
     posted_at: new Date().toISOString(),
     expires_at: future2,
   });
@@ -82,7 +83,7 @@ before(async () => {
     required_skills: ['Node.js', 'TypeScript', 'PostgreSQL', 'REST APIs'],
     min_cgpa: 7.0,
     eligible_batches: ['2026', '2027'],
-    description_snippet: 'Architect distributed API workers.',
+    description_snippet: 'Architect distributed API workers and Kubernetes pipelines.',
     posted_at: new Date().toISOString(),
     expires_at: future1,
   });
@@ -319,7 +320,7 @@ describe('RoleSync Adapters, Deduplication & Expiration Sweeper', () => {
   });
 });
 
-describe('RoleSync Eligibility Engine & Career Email Classifier', () => {
+describe('RoleSync Eligibility, Honest ATS Diff & Career Email Deadline Extraction', () => {
   const baseProfile: UserProfile = {
     id: 'p1',
     user_id: 'u1',
@@ -341,7 +342,7 @@ describe('RoleSync Eligibility Engine & Career Email Classifier', () => {
     resume_filename: null,
     resume_storage_path: null,
     resume_mime_type: null,
-    resume_text: null,
+    resume_text: 'Built REST APIs with React, TypeScript, Node.js, and PostgreSQL.',
     resume_parsed_json: {},
     resume_version: 1,
     resume_updated_at: null,
@@ -390,14 +391,14 @@ describe('RoleSync Eligibility Engine & Career Email Classifier', () => {
     verified_apply_url: 'https://stripe.com/jobs/1',
     link_verified_at: new Date().toISOString(),
     is_mock: false,
-    description_snippet: 'Build financial systems.',
+    description_snippet: 'Build financial systems with Docker and Redis.',
     posted_at: new Date().toISOString(),
     expires_at: new Date(Date.now() + 7 * 86_400_000).toISOString(),
     is_active: true,
     created_at: new Date().toISOString(),
   };
 
-  it('evaluates eligibility and skill aliases accurately', () => {
+  it('evaluates eligibility and computes honest ATS keyword diffs without fabrication', () => {
     const res = evaluateEligibility(baseJob, baseProfile);
     assert.equal(res.isEligible, true);
     assert.equal(res.matchScore, 100);
@@ -406,9 +407,14 @@ describe('RoleSync Eligibility Engine & Career Email Classifier', () => {
     const lowCgpaRes = evaluateEligibility({ ...baseJob, min_cgpa: 8.8 }, baseProfile);
     assert.equal(lowCgpaRes.isEligible, false);
     assert.ok(lowCgpaRes.matchScore <= 64);
+
+    const ats = analyzeAtsKeywords(baseJob, baseProfile);
+    assert.ok(ats.matchedKeywords.includes('React'));
+    assert.ok(ats.missingKeywords.includes('Docker'));
+    assert.ok(ats.missingKeywords.includes('Redis'));
   });
 
-  it('excludes OTP/promo noise and classifies career emails accurately', async () => {
+  it('excludes OTP/promo noise and extracts OA deadlines and action links', async () => {
     const promo = await classifyCareerEmail(
       {
         gmailMessageId: 'n1',
@@ -430,21 +436,24 @@ describe('RoleSync Eligibility Engine & Career Email Classifier', () => {
         senderEmail: 'talent@razorpay.com',
         subject: 'Razorpay Online Assessment Invitation',
         snippet: 'HackerRank coding test',
-        bodyText: 'Please complete the HackerRank coding assessment within 48 hours.',
+        bodyText:
+          'Please complete the HackerRank coding assessment within 48 hours at https://www.hackerrank.com/tests/rzp-oa.',
         receivedAt: new Date().toISOString(),
       },
       ['Razorpay']
     );
     assert.equal(oa.isCareerEmail, true);
     assert.equal(oa.category, 'OA_ASSESSMENT');
+    assert.ok(oa.extractedDeadline);
+    assert.equal(oa.actionLink, 'https://www.hackerrank.com/tests/rzp-oa');
   });
 });
 
-describe('End-to-End Multi-Tenant API, Verified Feed & Report Dead Link', () => {
+describe('End-to-End Multi-Tenant API, Q&A Vault, Deadlines, Analytics & Live Feed', () => {
   let aliceToken = '';
   let bobToken = '';
 
-  it('enforces multi-tenant isolation, verified live URLs, mark-expired, and Gmail sync', async () => {
+  it('enforces isolation, Q&A Vault payload injection, deadline tracking, analytics, and mark-expired', async () => {
     const regAlice = await reqJson<{ token: string }>('/api/auth/register', {
       method: 'POST',
       body: JSON.stringify({
@@ -466,6 +475,26 @@ describe('End-to-End Multi-Tenant API, Verified Feed & Report Dead Link', () => 
     });
     assert.equal(regBob.status, 201);
     bobToken = regBob.data.token;
+
+    // Q&A Vault pre-seeds defaults and accepts custom entries
+    const qaList = await reqJson<{ entries: Array<{ id: string; question_key: string }> }>(
+      '/api/qa-vault',
+      { token: aliceToken }
+    );
+    assert.equal(qaList.status, 200);
+    assert.ok(qaList.data.entries.length >= 5);
+
+    const customQa = await reqJson<{ entry: { id: string } }>('/api/qa-vault', {
+      method: 'POST',
+      token: aliceToken,
+      body: JSON.stringify({
+        question_key: 'visa_status',
+        question_variants: ['Work Authorization'],
+        answer_text: 'Authorized to work in India without sponsorship.',
+        category: 'work_auth',
+      }),
+    });
+    assert.equal(customQa.status, 201);
 
     const onboardRes = await reqJson<{
       automationSummary: { autoAppliedCount: number };
@@ -495,9 +524,14 @@ describe('End-to-End Multi-Tenant API, Verified Feed & Report Dead Link', () => 
     });
     assert.equal(bobApps.data.applications.length, 0);
 
-    // /api/jobs/live returns ONLY https verified, non-mock, active jobs
+    // /api/jobs/live returns ONLY https verified, non-mock, active jobs with ATS analysis
     const liveFeed = await reqJson<{
-      jobs: Array<{ id: string; verified_apply_url: string; is_active: boolean }>;
+      jobs: Array<{
+        id: string;
+        verified_apply_url: string;
+        is_active: boolean;
+        atsAnalysis?: { matchedKeywords: string[]; missingKeywords: string[] };
+      }>;
       totalCount: number;
     }>('/api/jobs/live', { token: aliceToken });
     assert.equal(liveFeed.status, 200);
@@ -505,7 +539,17 @@ describe('End-to-End Multi-Tenant API, Verified Feed & Report Dead Link', () => 
     for (const j of liveFeed.data.jobs) {
       assert.ok(j.verified_apply_url.startsWith('https://'));
       assert.equal(j.is_active, true);
+      assert.ok(j.atsAnalysis);
     }
+
+    // Preview payload includes injected Q&A Vault answers & outreach draft
+    const preview = await reqJson<{
+      payload: { qaAnswers: Record<string, string> };
+      outreachDraft: string;
+    }>(`/api/applications/preview-payload/${liveFeed.data.jobs[0].id}`, { token: aliceToken });
+    assert.equal(preview.status, 200);
+    assert.ok(Object.keys(preview.data.payload.qaAnswers).length >= 5);
+    assert.ok(preview.data.outreachDraft.length > 20);
 
     // Report Dead Link hides the listing immediately via POST /api/jobs/:id/mark-expired
     const targetId = liveFeed.data.jobs[0].id;
@@ -529,7 +573,7 @@ describe('End-to-End Multi-Tenant API, Verified Feed & Report Dead Link', () => 
       '/api/jobs/webhook/linkedin',
       {
         method: 'POST',
-        headers: { 'x-webhook-secret': env.INGEST_WEBHOOK_SECRET },
+        headers: { 'x-rolesync-signature': env.INGEST_WEBHOOK_SECRET },
         body: JSON.stringify({
           external_id: 'webhook-test-101',
           company_name: 'Raycast',
@@ -542,7 +586,7 @@ describe('End-to-End Multi-Tenant API, Verified Feed & Report Dead Link', () => 
           min_cgpa: 7.5,
           eligible_batches: ['2027'],
           required_skills: ['React', 'TypeScript', 'Node.js'],
-          description_snippet: 'Build ultra-fast desktop & web extensions.',
+          description_snippet: 'Build ultra-fast desktop & web extensions with GraphQL.',
           apply_url: 'https://raycast.com/careers',
           skip_http_verify: true,
         }),
@@ -551,26 +595,44 @@ describe('End-to-End Multi-Tenant API, Verified Feed & Report Dead Link', () => 
     assert.equal(goodWebhook.status, 201);
     assert.equal(goodWebhook.data.ingestedCount, 1);
 
-    // Gmail sandbox connect + Offer Letter auto-status update
+    // Gmail sandbox connect + Interview Invite increments interview_round + urgent deadlines endpoint
     await reqJson('/api/gmail/connect-sandbox', {
       method: 'POST',
       token: aliceToken,
       body: JSON.stringify({ gmailAddress: 'alice@gmail.com' }),
     });
-    const simOffer = await reqJson<{
+    const simInterview = await reqJson<{
       syncReport: { applicationsUpdated: number; keptCareerEmails: Array<{ category: string }> };
     }>('/api/gmail/simulate', {
       method: 'POST',
       token: aliceToken,
       body: JSON.stringify({
-        senderName: 'Postman People Ops',
-        senderEmail: 'offers@postman.com',
-        subject: 'Offer Letter: Postman Backend Platform Intern',
-        bodyText: 'Congratulations, you have been selected! We are pleased to offer you the position.',
+        senderName: 'Postman Recruiting',
+        senderEmail: 'talent@postman.com',
+        subject: 'Interview Invitation: Postman Backend Platform Intern',
+        bodyText:
+          'We invite you to schedule your technical interview within 24 hours at https://calendly.com/postman-round1.',
       }),
     });
-    assert.equal(simOffer.status, 200);
-    assert.equal(simOffer.data.syncReport.keptCareerEmails[0].category, 'OFFER_LETTER');
-    assert.ok(simOffer.data.syncReport.applicationsUpdated >= 1);
+    assert.equal(simInterview.status, 200);
+    assert.equal(simInterview.data.syncReport.keptCareerEmails[0].category, 'INTERVIEW_INVITE');
+    assert.ok(simInterview.data.syncReport.applicationsUpdated >= 1);
+
+    const deadlinesRes = await reqJson<{ deadlines: Array<{ action_link: string | null }> }>(
+      '/api/gmail/urgent-deadlines',
+      { token: aliceToken }
+    );
+    assert.equal(deadlinesRes.status, 200);
+    assert.ok(deadlinesRes.data.deadlines.length >= 1);
+
+    // Analytics endpoint returns conversion funnel, platform breakdown, and blocking skills
+    const analyticsRes = await reqJson<{
+      funnel: Array<{ stage: string; count: number }>;
+      platformBreakdown: Array<{ platform: string }>;
+      topBlockingSkills: Array<{ skill: string }>;
+    }>('/api/analytics', { token: aliceToken });
+    assert.equal(analyticsRes.status, 200);
+    assert.ok(analyticsRes.data.funnel.length >= 5);
+    assert.ok(analyticsRes.data.platformBreakdown.length >= 1);
   });
 });

@@ -248,6 +248,54 @@ router.get('/emails', requireAuth, async (req, res) => {
   }
 });
 
+router.get('/urgent-deadlines', requireAuth, async (req, res) => {
+  try {
+    const { rows } = await db.query<
+      FilteredEmail & {
+        app_company: string | null;
+        app_role: string | null;
+      }
+    >(
+      `SELECT fe.*, j.company_name AS app_company, j.title AS app_role
+       FROM public.filtered_emails fe
+       LEFT JOIN public.applications a ON a.id = fe.linked_application_id
+       LEFT JOIN public.job_listings j ON j.id = a.job_id
+       WHERE fe.user_id = $1
+         AND fe.extracted_deadline IS NOT NULL
+         AND fe.extracted_deadline > NOW()
+         AND fe.extracted_deadline <= NOW() + INTERVAL '72 hours'
+       ORDER BY fe.extracted_deadline ASC
+       LIMIT 5`,
+      [req.user!.id]
+    );
+    res.json({ deadlines: rows });
+  } catch (err) {
+    console.error('Urgent deadlines error:', err);
+    res.status(500).json({ error: 'Failed to fetch urgent deadlines' });
+  }
+});
+
+router.patch('/emails/:id/read', requireAuth, async (req, res) => {
+  try {
+    const isRead = typeof req.body?.is_read === 'boolean' ? req.body.is_read : true;
+    const { rows } = await db.query<FilteredEmail>(
+      `UPDATE public.filtered_emails
+       SET is_read = $1
+       WHERE id = $2 AND user_id = $3
+       RETURNING *`,
+      [isRead, req.params.id, req.user!.id]
+    );
+    if (!rows[0]) {
+      res.status(404).json({ error: 'Email not found' });
+      return;
+    }
+    res.json({ email: rows[0] });
+  } catch (err) {
+    console.error('Mark email read error:', err);
+    res.status(500).json({ error: 'Failed to update read status' });
+  }
+});
+
 router.delete('/disconnect', requireAuth, async (req, res) => {
   try {
     const purgeEmails = req.query.purgeEmails === 'true';

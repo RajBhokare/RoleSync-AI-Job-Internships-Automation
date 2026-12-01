@@ -4,6 +4,7 @@ import jwt from 'jsonwebtoken';
 import { env } from '../config/env.js';
 import { db } from '../db/client.js';
 import type { User } from '../types/domain.js';
+import { ensureDefaultQaVaultForUser } from './qaVaultService.js';
 
 export interface JwtPayload {
   sub: string;
@@ -100,10 +101,16 @@ export async function createUserWithProfile(params: {
   );
 
   const user = rows[0];
+  if (!user) {
+    throw new Error('Failed to create user account record');
+  }
+
   await db.query(
     `INSERT INTO public.user_profiles (user_id) VALUES ($1) ON CONFLICT (user_id) DO NOTHING`,
     [user.id]
   );
+
+  await ensureDefaultQaVaultForUser(user.id);
 
   return user;
 }

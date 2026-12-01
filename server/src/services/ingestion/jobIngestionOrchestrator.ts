@@ -111,9 +111,9 @@ export class JobIngestionOrchestrator {
     }
 
     await db.query(
-      `INSERT INTO public.sync_runs (platform, fetched_count, new_inserted, expired_deactivated, status, error_message)
-       VALUES ($1, $2, $3, 0, $4, $5)`,
-      [platformLabel, candidates.length, inserted, status, errorMessage ?? null]
+      `INSERT INTO public.sync_runs (platform, fetched_count, new_inserted, dead_links_rejected, expired_deactivated, status, error_message)
+       VALUES ($1, $2, $3, $4, 0, $5, $6)`,
+      [platformLabel, candidates.length, inserted, skippedUnverified, status, errorMessage ?? null]
     );
 
     return {
@@ -229,9 +229,9 @@ export class JobIngestionOrchestrator {
     });
 
     await db.query(
-      `INSERT INTO public.sync_runs (platform, fetched_count, new_inserted, expired_deactivated, status)
-       VALUES ('orchestrator_full_sync', $1, $2, $3, 'success')`,
-      [totalFetched, newInserted, expiredDeactivated]
+      `INSERT INTO public.sync_runs (platform, fetched_count, new_inserted, dead_links_rejected, expired_deactivated, status)
+       VALUES ('orchestrator_full_sync', $1, $2, $3, $4, 'success')`,
+      [totalFetched, newInserted, skippedUnverified, expiredDeactivated]
     );
 
     return {

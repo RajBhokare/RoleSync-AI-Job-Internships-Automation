@@ -10,12 +10,31 @@ async function bootstrap() {
   startBackgroundWorkers();
 
   const app = createApp();
-  app.listen(env.PORT, () => {
-    console.log(`ApplyPulse API running on http://localhost:${env.PORT} (DB mode: ${db.getMode()})`);
+  const server = app.listen(env.PORT, () => {
+    console.log(`RoleSync API running on http://localhost:${env.PORT} (DB mode: ${db.getMode()})`);
   });
+
+  let shuttingDown = false;
+  const shutdown = async (signal: string) => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    console.log(`Received ${signal}, flushing embedded PostgreSQL cleanly...`);
+    server.close(async () => {
+      await db.close();
+      process.exit(0);
+    });
+    setTimeout(async () => {
+      await db.close();
+      process.exit(0);
+    }, 3000).unref();
+  };
+
+  process.on('SIGINT', () => void shutdown('SIGINT'));
+  process.on('SIGTERM', () => void shutdown('SIGTERM'));
+  process.on('SIGBREAK', () => void shutdown('SIGBREAK'));
 }
 
 bootstrap().catch((err) => {
-  console.error('Failed to start ApplyPulse API:', err);
+  console.error('Failed to start RoleSync API:', err);
   process.exit(1);
 });

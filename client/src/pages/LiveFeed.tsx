@@ -1,47 +1,58 @@
 import { useEffect, useState } from 'react';
 import { motion } from 'framer-motion';
 import {
-  CheckCircle2,
   Clock,
   ExternalLink,
   EyeOff,
   Filter,
   Flag,
-  Hourglass,
   Layers,
   MapPin,
+  Plus,
   RefreshCw,
   RotateCcw,
   Search,
   ShieldCheck,
-  Sparkles,
-  Zap,
 } from 'lucide-react';
 import { PlatformBadge, StatusPill } from '../components/PlatformBadge';
+import { JobDetailDrawer } from '../components/JobDetailDrawer';
+import { MatchRing } from '../components/ui/MatchRing';
+import { SpotlightCard } from '../components/ui/SpotlightCard';
 import { apiFetch, formatFreshness } from '../lib/api';
 import type { EnrichedJob, LiveFeedResponse, PlatformSlug } from '../types';
 
 interface LiveFeedProps {
+  externalSyncing?: boolean;
   onApplied: () => Promise<void>;
   onOpenApplication: (appId: string) => void;
-  onToast: (msg: string, tone?: 'success' | 'error' | 'info') => void;
+  onToast: (
+    msg: string,
+    tone?: 'success' | 'error' | 'info',
+    undo?: { label: string; onClick: () => Promise<void> }
+  ) => void;
 }
 
 const CORE_PLATFORM_TABS: Array<{
   slug: 'all' | PlatformSlug;
   label: string;
-  accent: string;
   alwaysShow?: boolean;
 }> = [
-  { slug: 'all', label: 'All Platforms', accent: 'bg-indigo-500 text-white border-indigo-400', alwaysShow: true },
-  { slug: 'linkedin', label: 'LinkedIn', accent: 'bg-sky-500/20 text-sky-200 border-sky-400/50', alwaysShow: true },
-  { slug: 'unstop', label: 'Unstop', accent: 'bg-indigo-500/20 text-indigo-200 border-indigo-400/50', alwaysShow: true },
-  { slug: 'internshala', label: 'Internshala', accent: 'bg-cyan-500/20 text-cyan-200 border-cyan-400/50', alwaysShow: true },
-  { slug: 'indeed', label: 'Indeed', accent: 'bg-blue-500/20 text-blue-200 border-blue-400/50', alwaysShow: true },
-  { slug: 'glassdoor', label: 'Glassdoor', accent: 'bg-emerald-500/20 text-emerald-200 border-emerald-400/50', alwaysShow: true },
-  { slug: 'remotive', label: 'Remotive', accent: 'bg-teal-500/20 text-teal-200 border-teal-400/50' },
-  { slug: 'arbeitnow', label: 'Arbeitnow', accent: 'bg-violet-500/20 text-violet-200 border-violet-400/50' },
-  { slug: 'himalayas', label: 'Himalayas', accent: 'bg-amber-500/20 text-amber-200 border-amber-400/50' },
+  { slug: 'all', label: 'All Platforms', alwaysShow: true },
+  { slug: 'linkedin', label: 'LinkedIn', alwaysShow: true },
+  { slug: 'unstop', label: 'Unstop', alwaysShow: true },
+  { slug: 'internshala', label: 'Internshala', alwaysShow: true },
+  { slug: 'indeed', label: 'Indeed', alwaysShow: true },
+  { slug: 'glassdoor', label: 'Glassdoor', alwaysShow: true },
+  { slug: 'remotive', label: 'Remotive' },
+  { slug: 'arbeitnow', label: 'Arbeitnow' },
+  { slug: 'himalayas', label: 'Himalayas' },
+];
+
+const SCAN_STAGES = [
+  'Checking LinkedIn & Global APIs...',
+  'Scanning Unstop open opportunities...',
+  'Parsing Internshala tech listings...',
+  'Verifying HTTPS apply links & scoring eligibility...',
 ];
 
 function formatDeadlineCountdown(expiresAtIso: string): {
@@ -63,11 +74,11 @@ function formatDeadlineCountdown(expiresAtIso: string): {
 function formatLastSynced(iso: string | null): string {
   if (!iso) return 'Just now';
   const mins = Math.max(0, Math.floor((Date.now() - new Date(iso).getTime()) / 60_000));
-  if (mins === 0) return 'Last synced just now';
-  if (mins === 1) return 'Last synced 1 min ago';
-  if (mins < 60) return `Last synced ${mins} mins ago`;
+  if (mins === 0) return 'Synced just now';
+  if (mins === 1) return 'Synced 1m ago';
+  if (mins < 60) return `Synced ${mins}m ago`;
   const hrs = Math.floor(mins / 60);
-  return `Last synced ${hrs}h ago`;
+  return `Synced ${hrs}h ago`;
 }
 
 function workModeLabel(mode: EnrichedJob['work_mode']): string {
@@ -76,7 +87,12 @@ function workModeLabel(mode: EnrichedJob['work_mode']): string {
   return 'On-Site';
 }
 
-export function LiveFeed({ onApplied, onOpenApplication, onToast }: LiveFeedProps) {
+export function LiveFeed({
+  externalSyncing = false,
+  onApplied,
+  onOpenApplication,
+  onToast,
+}: LiveFeedProps) {
   const [jobs, setJobs] = useState<EnrichedJob[]>([]);
   const [totalCount, setTotalCount] = useState(0);
   const [platformCounts, setPlatformCounts] = useState<Record<PlatformSlug | 'all', number>>({
@@ -93,8 +109,10 @@ export function LiveFeed({ onApplied, onOpenApplication, onToast }: LiveFeedProp
   const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [syncing, setSyncing] = useState(false);
+  const [scanStageIdx, setScanStageIdx] = useState(0);
   const [queueingId, setQueueingId] = useState<string | null>(null);
   const [reportingId, setReportingId] = useState<string | null>(null);
+  const [selectedJob, setSelectedJob] = useState<EnrichedJob | null>(null);
   const [failedLogos, setFailedLogos] = useState<Record<string, boolean>>({});
 
   const [platform, setPlatform] = useState<'all' | PlatformSlug>('all');
@@ -104,6 +122,19 @@ export function LiveFeed({ onApplied, onOpenApplication, onToast }: LiveFeedProp
   const [debouncedSearch, setDebouncedSearch] = useState('');
   const [sort, setSort] = useState<'newest' | 'expiring_soon'>('newest');
   const [hideIneligible, setHideIneligible] = useState(false);
+
+  const isScanning = syncing || externalSyncing;
+
+  useEffect(() => {
+    if (!isScanning) {
+      setScanStageIdx(0);
+      return;
+    }
+    const timer = window.setInterval(() => {
+      setScanStageIdx((prev) => (prev + 1) % SCAN_STAGES.length);
+    }, 1100);
+    return () => window.clearInterval(timer);
+  }, [isScanning]);
 
   useEffect(() => {
     const t = window.setTimeout(() => setDebouncedSearch(search), 250);
@@ -128,7 +159,7 @@ export function LiveFeed({ onApplied, onOpenApplication, onToast }: LiveFeedProp
       setPlatformCounts(res.platformCounts);
       setLastSyncedAt(res.lastSyncedAt);
     } catch (err) {
-      onToast(err instanceof Error ? err.message : 'Failed to load RoleSync Live Feed', 'error');
+      onToast(err instanceof Error ? err.message : 'Failed to load live feed', 'error');
     } finally {
       setLoading(false);
     }
@@ -143,17 +174,14 @@ export function LiveFeed({ onApplied, onOpenApplication, onToast }: LiveFeedProp
     try {
       const res = await apiFetch<{
         syncSummary: {
-          totalFetched: number;
           newInserted: number;
-          mergedSources: number;
-          skippedUnverified?: number;
           expiredDeactivated: number;
         };
       }>('/api/jobs/sync', { method: 'POST' });
       await fetchLiveFeed();
       await onApplied();
       onToast(
-        `Live sync complete: ${res.syncSummary.newInserted} verified new jobs, ${res.syncSummary.expiredDeactivated} expired removed.`,
+        `Synced ${res.syncSummary.newInserted} new verified listings (${res.syncSummary.expiredDeactivated} expired removed).`,
         'success'
       );
     } catch (err) {
@@ -177,8 +205,8 @@ export function LiveFeed({ onApplied, onOpenApplication, onToast }: LiveFeedProp
       await onApplied();
       onToast(
         job.applicationStatus === 'Discovered / Queued'
-          ? `Submitted application for ${job.title} at ${job.company_name}!`
-          : `Queued ${job.title} at ${job.company_name} for Auto-Apply!`,
+          ? `Submitted application for ${job.title} at ${job.company_name}.`
+          : `Queued ${job.title} at ${job.company_name} for review.`,
         'success'
       );
     } catch (err) {
@@ -190,13 +218,16 @@ export function LiveFeed({ onApplied, onOpenApplication, onToast }: LiveFeedProp
 
   const handleReportDeadLink = async (job: EnrichedJob) => {
     setReportingId(job.id);
+    const snapshot = jobs;
+    setJobs((prev) => prev.filter((item) => item.id !== job.id));
+    setTotalCount((prev) => Math.max(0, prev - 1));
     try {
       await apiFetch(`/api/jobs/${job.id}/mark-expired`, { method: 'POST' });
-      setJobs((prev) => prev.filter((item) => item.id !== job.id));
-      setTotalCount((prev) => Math.max(0, prev - 1));
-      onToast(`Removed dead/expired link for ${job.company_name} (${job.title}).`, 'info');
+      onToast(`Marked ${job.company_name} (${job.title}) as closed.`, 'info');
     } catch (err) {
-      onToast(err instanceof Error ? err.message : 'Failed to report dead link', 'error');
+      setJobs(snapshot);
+      setTotalCount(snapshot.length);
+      onToast(err instanceof Error ? err.message : 'Failed to mark expired', 'error');
     } finally {
       setReportingId(null);
     }
@@ -212,64 +243,58 @@ export function LiveFeed({ onApplied, onOpenApplication, onToast }: LiveFeedProp
     setHideIneligible(false);
   };
 
-  const badgeToneClass = (tone: string) => {
-    switch (tone) {
-      case 'emerald':
-        return 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30';
-      case 'indigo':
-        return 'bg-indigo-500/15 text-indigo-300 border-indigo-500/30';
-      case 'amber':
-        return 'bg-amber-500/15 text-amber-300 border-amber-500/35';
-      case 'rose':
-        return 'bg-rose-500/15 text-rose-300 border-rose-500/30';
-      default:
-        return 'bg-slate-800/70 text-slate-300 border-white/10';
-    }
-  };
-
   const visiblePlatformTabs = CORE_PLATFORM_TABS.filter(
     (tab) => tab.alwaysShow || (platformCounts[tab.slug] ?? 0) > 0 || platform === tab.slug
   );
 
   return (
     <div className="space-y-4">
-      {/* Live Status Header */}
-      <div className="glass-card rounded-2xl p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-        <div className="space-y-1.5">
-          <div className="flex flex-wrap items-center gap-2.5">
-            <span className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-500/15 border border-emerald-500/35 text-emerald-300 text-xs font-semibold">
-              <span className="relative flex h-2 w-2">
-                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
-                <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-400" />
-              </span>
-              Live Feed • Expired Auto-Removed
-            </span>
-            <span className="text-xs font-mono text-slate-300 bg-white/5 border border-white/10 px-2.5 py-1 rounded-full tabular-nums">
-              {totalCount} Verified Live Opportunities
-            </span>
+      {/* Inline Shimmer Scan Progress Bar */}
+      {isScanning && (
+        <div className="surface-card rounded-xl overflow-hidden">
+          <div className="h-0.5 w-full bg-zinc-200 dark:bg-white/[0.06] overflow-hidden relative">
+            <div className="h-full w-2/5 bg-emerald-400 animate-scan-bar rounded-full" />
           </div>
-          <div className="text-xs text-slate-400 flex flex-wrap items-center gap-2">
-            <Clock className="w-3.5 h-3.5 text-slate-500" />
-            <span>{formatLastSynced(lastSyncedAt)}</span>
-            <span>•</span>
-            <span>Every Apply URL is live HTTP-verified &amp; checked for active tech openings</span>
+          <div className="px-4 py-2 flex items-center justify-between text-xs text-zinc-600 dark:text-zinc-300">
+            <span className="flex items-center gap-2 font-mono text-[11px]">
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+              {SCAN_STAGES[scanStageIdx]}
+            </span>
+            <span className="text-[11px] font-mono text-zinc-400">Live verification</span>
           </div>
         </div>
+      )}
 
-        <button
-          type="button"
-          disabled={syncing}
-          onClick={handleSyncNow}
-          className="px-4 py-2.5 rounded-xl bg-gradient-to-r from-indigo-500 to-emerald-500 hover:from-indigo-400 hover:to-emerald-400 text-white text-xs font-semibold inline-flex items-center justify-center gap-2 shadow-lg shadow-indigo-500/20 transition disabled:opacity-60 shrink-0"
-        >
-          <RefreshCw className={`w-3.5 h-3.5 ${syncing ? 'animate-spin' : ''}`} />
-          {syncing ? 'Verifying & Syncing Live Jobs...' : 'Sync Now'}
-        </button>
-      </div>
+      {/* Live Status Header & Platform Tabs */}
+      <div className="surface-card rounded-xl p-4 space-y-3.5">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <span className="inline-flex items-center gap-2 px-2.5 py-1 rounded-md bg-emerald-500/10 border border-emerald-500/20 text-emerald-600 dark:text-emerald-400 text-xs font-medium">
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+              Live Feed • Expired Auto-Removed
+            </span>
+            <span className="text-xs font-mono text-zinc-500 dark:text-zinc-400 tabular-nums">
+              {totalCount} verified active
+            </span>
+            <span className="text-zinc-300 dark:text-zinc-700">•</span>
+            <span className="text-xs font-mono text-zinc-500 dark:text-zinc-400">
+              {formatLastSynced(lastSyncedAt)}
+            </span>
+          </div>
 
-      {/* Platform Filter Bar with Live Counts */}
-      <div className="glass-card rounded-2xl p-4 space-y-3">
-        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            disabled={isScanning}
+            onClick={handleSyncNow}
+            className="px-3.5 py-1.5 rounded-lg btn-primary text-xs inline-flex items-center gap-1.5 shrink-0"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${isScanning ? 'animate-spin' : ''}`} />
+            {isScanning ? 'Syncing...' : 'Sync Now'}
+          </button>
+        </div>
+
+        {/* Platform Filter Pills with Sliding Indicator */}
+        <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-zinc-100 dark:border-white/[0.06]">
           {visiblePlatformTabs.map((tab) => {
             const active = platform === tab.slug;
             const count = platformCounts[tab.slug] ?? 0;
@@ -278,14 +303,21 @@ export function LiveFeed({ onApplied, onOpenApplication, onToast }: LiveFeedProp
                 key={tab.slug}
                 type="button"
                 onClick={() => setPlatform(tab.slug)}
-                className={`px-3 py-1.5 rounded-xl text-xs font-semibold border transition inline-flex items-center gap-2 ${
+                className={`relative px-2.5 py-1.5 rounded-lg text-xs font-medium transition-colors inline-flex items-center gap-1.5 ${
                   active
-                    ? tab.accent
-                    : 'bg-slate-950/60 text-slate-400 border-white/10 hover:text-white hover:border-white/20'
+                    ? 'text-zinc-900 dark:text-zinc-100'
+                    : 'text-zinc-500 dark:text-zinc-400 hover:text-zinc-800 dark:hover:text-zinc-200'
                 }`}
               >
-                <span>{tab.label}</span>
-                <span className="px-1.5 py-0.5 rounded-md bg-black/30 font-mono text-[10px] tabular-nums">
+                {active && (
+                  <motion.span
+                    layoutId="livePlatformTab"
+                    className="absolute inset-0 rounded-lg bg-zinc-100 dark:bg-white/[0.08] border border-zinc-200 dark:border-white/[0.12]"
+                    transition={{ type: 'spring', stiffness: 400, damping: 32 }}
+                  />
+                )}
+                <span className="relative z-10">{tab.label}</span>
+                <span className="relative z-10 text-[10px] font-mono text-zinc-400 dark:text-zinc-500 tabular-nums">
                   {count}
                 </span>
               </button>
@@ -293,22 +325,22 @@ export function LiveFeed({ onApplied, onOpenApplication, onToast }: LiveFeedProp
           })}
         </div>
 
-        {/* Secondary Filter & Sort Strip */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-2.5">
+        {/* Secondary Filter Strip */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-2">
           <div className="lg:col-span-5 relative">
-            <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+            <Search className="w-3.5 h-3.5 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2" />
             <input
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search title, company, location, or skill (e.g. React, Python)..."
-              className="w-full pl-9 pr-3 py-2 rounded-xl bg-slate-950/70 border border-white/10 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-indigo-400"
+              placeholder="Filter by role, company, location, or skill..."
+              className="w-full pl-8 pr-3 py-1.5 rounded-lg input-field text-xs"
             />
           </div>
 
           <select
             value={oppType}
             onChange={(e) => setOppType(e.target.value as typeof oppType)}
-            className="lg:col-span-2 px-3 py-2 rounded-xl bg-slate-950/70 border border-white/10 text-xs text-slate-200"
+            className="lg:col-span-2 px-2.5 py-1.5 rounded-lg input-field text-xs"
           >
             <option value="all">All Types</option>
             <option value="internship">Internships</option>
@@ -318,7 +350,7 @@ export function LiveFeed({ onApplied, onOpenApplication, onToast }: LiveFeedProp
           <select
             value={workMode}
             onChange={(e) => setWorkMode(e.target.value as typeof workMode)}
-            className="lg:col-span-2 px-3 py-2 rounded-xl bg-slate-950/70 border border-white/10 text-xs text-slate-200"
+            className="lg:col-span-2 px-2.5 py-1.5 rounded-lg input-field text-xs"
           >
             <option value="all">All Work Modes</option>
             <option value="remote">Remote</option>
@@ -329,19 +361,19 @@ export function LiveFeed({ onApplied, onOpenApplication, onToast }: LiveFeedProp
           <select
             value={sort}
             onChange={(e) => setSort(e.target.value as 'newest' | 'expiring_soon')}
-            className="lg:col-span-1.5 px-3 py-2 rounded-xl bg-slate-950/70 border border-white/10 text-xs text-slate-200"
+            className="lg:col-span-1.5 px-2.5 py-1.5 rounded-lg input-field text-xs"
           >
-            <option value="newest">Newest First</option>
+            <option value="newest">Newest</option>
             <option value="expiring_soon">Closing Soon</option>
           </select>
 
           <button
             type="button"
             onClick={() => setHideIneligible(!hideIneligible)}
-            className={`lg:col-span-1.5 px-3 py-2 rounded-xl border text-xs font-medium inline-flex items-center justify-center gap-1.5 transition ${
+            className={`lg:col-span-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-medium inline-flex items-center justify-center gap-1.5 transition-colors ${
               hideIneligible
-                ? 'bg-emerald-500/15 border-emerald-500/35 text-emerald-300'
-                : 'bg-slate-950/70 border-white/10 text-slate-400 hover:text-white'
+                ? 'bg-emerald-500/10 border-emerald-500/25 text-emerald-600 dark:text-emerald-400'
+                : 'btn-secondary'
             }`}
           >
             {hideIneligible ? <EyeOff className="w-3.5 h-3.5" /> : <Filter className="w-3.5 h-3.5" />}
@@ -350,61 +382,57 @@ export function LiveFeed({ onApplied, onOpenApplication, onToast }: LiveFeedProp
         </div>
       </div>
 
-      {/* Loading Skeleton Shimmer */}
+      {/* Loading Skeletons */}
       {loading ? (
-        <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
+        <div className="grid grid-cols-1 xl:grid-cols-2 gap-3.5">
           {Array.from({ length: 6 }).map((_, idx) => (
-            <div key={idx} className="glass-card rounded-2xl p-5 space-y-4 animate-pulse">
+            <div key={idx} className="surface-card rounded-xl p-4 space-y-3 animate-pulse">
               <div className="flex items-start justify-between gap-3">
                 <div className="flex items-center gap-3">
-                  <div className="w-11 h-11 rounded-2xl bg-slate-800/90" />
-                  <div className="space-y-2">
-                    <div className="h-3 w-36 rounded bg-slate-800" />
-                    <div className="h-4 w-56 rounded bg-slate-800" />
+                  <div className="w-10 h-10 rounded-lg bg-zinc-200 dark:bg-white/[0.06]" />
+                  <div className="space-y-1.5">
+                    <div className="h-3 w-32 rounded bg-zinc-200 dark:bg-white/[0.06]" />
+                    <div className="h-4 w-52 rounded bg-zinc-200 dark:bg-white/[0.06]" />
                   </div>
                 </div>
-                <div className="h-10 w-14 rounded-2xl bg-slate-800" />
+                <div className="w-10 h-10 rounded-full bg-zinc-200 dark:bg-white/[0.06]" />
               </div>
-              <div className="h-3 w-3/4 rounded bg-slate-800/80" />
-              <div className="flex gap-2">
-                <div className="h-5 w-16 rounded-full bg-slate-800" />
-                <div className="h-5 w-20 rounded-full bg-slate-800" />
-              </div>
-              <div className="h-8 w-full rounded-xl bg-slate-800/60" />
+              <div className="h-3 w-2/3 rounded bg-zinc-200 dark:bg-white/[0.05]" />
+              <div className="h-8 w-full rounded-lg bg-zinc-100 dark:bg-white/[0.04]" />
             </div>
           ))}
         </div>
       ) : jobs.length === 0 ? (
-        <div className="glass-card rounded-2xl p-12 text-center space-y-3">
-          <Layers className="w-9 h-9 text-slate-500 mx-auto" />
-          <div className="text-sm font-semibold text-white">
-            No live verified tech jobs match your current filters
+        <div className="surface-card rounded-xl p-12 text-center space-y-3">
+          <Layers className="w-8 h-8 text-zinc-400 mx-auto" />
+          <div className="text-sm font-medium text-zinc-900 dark:text-zinc-100">
+            No active listings match your filters
           </div>
-          <p className="text-xs text-slate-400 max-w-md mx-auto">
-            Click &ldquo;Sync Now&rdquo; to fetch fresh verified listings from Unstop, Internshala, and public tech feeds, or reset filters.
+          <p className="text-xs text-zinc-500 dark:text-zinc-400 max-w-sm mx-auto">
+            Reset filters or trigger a live sync to pull fresh opportunities across connected platforms.
           </p>
           <div className="flex items-center justify-center gap-2 pt-1">
             <button
               type="button"
               onClick={resetFilters}
-              className="px-4 py-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-slate-200 text-xs font-semibold inline-flex items-center gap-1.5"
+              className="px-3.5 py-1.5 rounded-lg btn-secondary text-xs inline-flex items-center gap-1.5"
             >
               <RotateCcw className="w-3.5 h-3.5" />
               Reset Filters
             </button>
             <button
               type="button"
-              disabled={syncing}
+              disabled={isScanning}
               onClick={handleSyncNow}
-              className="px-4 py-2 rounded-xl bg-indigo-500 hover:bg-indigo-400 text-white text-xs font-semibold inline-flex items-center gap-1.5"
+              className="px-3.5 py-1.5 rounded-lg btn-primary text-xs inline-flex items-center gap-1.5"
             >
-              <RefreshCw className={`w-3.5 h-3.5 ${syncing ? 'animate-spin' : ''}`} />
-              Sync Live Jobs
+              <RefreshCw className={`w-3.5 h-3.5 ${isScanning ? 'animate-spin' : ''}`} />
+              Sync Now
             </button>
           </div>
         </div>
       ) : (
-        <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
+        <div className="grid grid-cols-1 xl:grid-cols-2 gap-3.5">
           {jobs.map((job, idx) => {
             const fresh = formatFreshness(job.posted_at);
             const deadline = formatDeadlineCountdown(job.expires_at);
@@ -418,229 +446,206 @@ export function LiveFeed({ onApplied, onOpenApplication, onToast }: LiveFeedProp
                 key={job.id}
                 initial={{ opacity: 0, y: 8 }}
                 animate={{ opacity: 1, y: 0 }}
-                transition={{ delay: Math.min(idx * 0.02, 0.2) }}
-                className="glass-card rounded-2xl p-5 flex flex-col justify-between gap-4 hover:border-white/20 transition"
+                transition={{ duration: 0.18, ease: 'easeOut', delay: Math.min(idx * 0.015, 0.16) }}
               >
-                <div className="space-y-3">
-                  {/* Top Header */}
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="flex items-start gap-3 min-w-0">
-                      {showImageLogo ? (
-                        <img
-                          src={job.company_logo!}
-                          alt={job.company_name}
-                          onError={() =>
-                            setFailedLogos((prev) => ({ ...prev, [job.id]: true }))
-                          }
-                          className="w-11 h-11 rounded-2xl object-cover bg-white/10 border border-white/15 shrink-0"
-                        />
-                      ) : (
-                        <div
-                          className="w-11 h-11 rounded-2xl flex items-center justify-center text-white font-bold text-base shrink-0 border border-white/15 shadow-inner"
-                          style={{ backgroundColor: job.company_logo_color || '#4f46e5' }}
-                        >
-                          {job.company_name.slice(0, 2).toUpperCase()}
+                <SpotlightCard className="p-4 h-full">
+                  <div className="space-y-3">
+                    {/* Top Row */}
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="flex items-start gap-3 min-w-0">
+                        {showImageLogo ? (
+                          <img
+                            src={job.company_logo!}
+                            alt={job.company_name}
+                            onError={() =>
+                              setFailedLogos((prev) => ({ ...prev, [job.id]: true }))
+                            }
+                            className="w-10 h-10 rounded-lg object-cover bg-zinc-100 dark:bg-white/[0.06] border border-zinc-200 dark:border-white/[0.08] shrink-0"
+                          />
+                        ) : (
+                          <div
+                            className="w-10 h-10 rounded-lg flex items-center justify-center text-white font-semibold text-xs shrink-0 border border-white/10"
+                            style={{ backgroundColor: job.company_logo_color || '#27272a' }}
+                          >
+                            {job.company_name.slice(0, 2).toUpperCase()}
+                          </div>
+                        )}
+
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="text-xs font-medium text-zinc-500 dark:text-zinc-400">
+                              {job.company_name}
+                            </span>
+                            {(job.sources && job.sources.length > 0
+                              ? job.sources
+                              : [
+                                  {
+                                    platform: job.primary_platform,
+                                    external_id: job.id,
+                                    apply_url: job.verified_apply_url,
+                                    posted_at: job.posted_at,
+                                  },
+                                ]
+                            ).map((src) => (
+                              <PlatformBadge key={src.platform} platform={src.platform} />
+                            ))}
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => setSelectedJob(job)}
+                            className="text-left group block w-full"
+                          >
+                            <h3 className="text-sm font-semibold tracking-tight text-zinc-900 dark:text-zinc-100 group-hover:underline mt-1 leading-snug">
+                              {job.title}
+                            </h3>
+                          </button>
                         </div>
+                      </div>
+
+                      <MatchRing score={job.eligibility.matchScore} size={42} />
+                    </div>
+
+                    {/* Metadata Line */}
+                    <div className="flex flex-wrap items-center gap-2 text-[11px] text-zinc-500 dark:text-zinc-400">
+                      <span className="font-mono inline-flex items-center gap-1">
+                        <Clock className="w-3 h-3" />
+                        {fresh.label}
+                      </span>
+
+                      <span
+                        title={
+                          job.link_verified_at
+                            ? `Verified ${new Date(job.link_verified_at).toLocaleString()}`
+                            : 'Verified HTTPS link'
+                        }
+                        className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 font-medium"
+                      >
+                        <ShieldCheck className="w-3 h-3" />
+                        Verified Link ✓
+                      </span>
+
+                      <span
+                        className={`px-1.5 py-0.5 rounded font-mono font-medium ${
+                          deadline.closingSoon
+                            ? 'bg-amber-500/10 text-amber-600 dark:text-amber-400'
+                            : 'bg-zinc-100 dark:bg-white/[0.04] text-zinc-600 dark:text-zinc-400'
+                        }`}
+                      >
+                        {deadline.label}
+                      </span>
+
+                      <span className="px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-white/[0.04] text-zinc-700 dark:text-zinc-300">
+                        {workModeLabel(job.work_mode)}
+                      </span>
+
+                      <span className="inline-flex items-center gap-1">
+                        <MapPin className="w-3 h-3" />
+                        {(job.locations || []).join(', ') || 'Remote'}
+                      </span>
+
+                      <span className="font-mono text-zinc-800 dark:text-zinc-200 font-medium">
+                        {job.compensation}
+                      </span>
+                    </div>
+
+                    {/* Skill Chips */}
+                    {job.required_skills && job.required_skills.length > 0 && (
+                      <div className="flex flex-wrap gap-1.5">
+                        {job.required_skills.slice(0, 6).map((skill) => {
+                          const has = matchedSet.has(skill.toLowerCase());
+                          return (
+                            <span
+                              key={skill}
+                              className={`px-2 py-0.5 rounded text-[11px] border ${
+                                has
+                                  ? 'bg-emerald-500/10 border-emerald-500/20 text-emerald-700 dark:text-emerald-400'
+                                  : 'bg-zinc-50 dark:bg-white/[0.02] border-zinc-200 dark:border-white/[0.08] text-zinc-500 dark:text-zinc-400'
+                              }`}
+                            >
+                              {has ? '✓ ' : ''}
+                              {skill}
+                            </span>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Clean Action Footer */}
+                  <div className="pt-3 mt-3 border-t border-zinc-100 dark:border-white/[0.06] flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2.5">
+                      {job.applicationStatus ? (
+                        <button
+                          type="button"
+                          onClick={() => job.applicationId && onOpenApplication(job.applicationId)}
+                          className="inline-flex items-center gap-1.5 hover:opacity-80 transition-opacity"
+                        >
+                          <StatusPill status={job.applicationStatus} />
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={reportingId === job.id}
+                          onClick={() => handleReportDeadLink(job)}
+                          className="text-[11px] text-zinc-400 hover:text-rose-500 dark:hover:text-rose-400 inline-flex items-center gap-1 transition-colors"
+                        >
+                          <Flag className="w-3 h-3" />
+                          Report Dead Link
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setSelectedJob(job)}
+                        className="px-2.5 py-1.5 rounded-lg btn-secondary text-xs inline-flex items-center gap-1"
+                      >
+                        ATS &amp; Details
+                      </button>
+
+                      {(!job.applicationStatus ||
+                        job.applicationStatus === 'Discovered / Queued') && (
+                        <button
+                          type="button"
+                          disabled={queueingId === job.id}
+                          onClick={() => handleQueueForAutoApply(job)}
+                          className="px-3 py-1.5 rounded-lg btn-secondary text-xs inline-flex items-center gap-1.5"
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                          {queueingId === job.id
+                            ? 'Saving...'
+                            : job.applicationStatus === 'Discovered / Queued'
+                              ? 'Approve & Submit'
+                              : 'Queue for Auto-Apply'}
+                        </button>
                       )}
 
-                      <div className="min-w-0">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <span className="text-xs font-semibold text-slate-300">
-                            {job.company_name}
-                          </span>
-                          {(job.sources && job.sources.length > 0
-                            ? job.sources
-                            : [
-                                {
-                                  platform: job.primary_platform,
-                                  external_id: job.id,
-                                  apply_url: job.verified_apply_url,
-                                  posted_at: job.posted_at,
-                                },
-                              ]
-                          ).map((src) => (
-                            <PlatformBadge key={src.platform} platform={src.platform} />
-                          ))}
-                        </div>
-                        <h3 className="text-base font-bold text-white mt-1 leading-snug">
-                          {job.title}
-                        </h3>
-                      </div>
-                    </div>
-
-                    <div
-                      className={`shrink-0 px-3 py-1.5 rounded-2xl border text-center ${
-                        job.eligibility.matchScore >= 85
-                          ? 'bg-emerald-500/15 border-emerald-500/35 text-emerald-300'
-                          : job.eligibility.matchScore >= 65
-                            ? 'bg-indigo-500/15 border-indigo-500/35 text-indigo-300'
-                            : 'bg-rose-500/15 border-rose-500/30 text-rose-300'
-                      }`}
-                    >
-                      <div className="text-base font-extrabold font-mono leading-none tabular-nums">
-                        {job.eligibility.matchScore}%
-                      </div>
-                      <div className="text-[9px] uppercase tracking-wider opacity-80 mt-0.5">
-                        Match
-                      </div>
+                      <a
+                        href={job.verified_apply_url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="px-3 py-1.5 rounded-lg btn-primary text-xs inline-flex items-center gap-1.5"
+                      >
+                        Direct Apply ↗
+                        <ExternalLink className="w-3 h-3" />
+                      </a>
                     </div>
                   </div>
-
-                  {/* Freshness + Verified Link + Deadline + Metadata Strip */}
-                  <div className="flex flex-wrap items-center gap-2 text-xs">
-                    <span
-                      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold border ${
-                        fresh.isJustPosted
-                          ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
-                          : 'bg-white/5 text-slate-300 border-white/10'
-                      }`}
-                    >
-                      <Clock className="w-3 h-3" />
-                      {fresh.label}
-                    </span>
-
-                    <span
-                      title={
-                        job.link_verified_at
-                          ? `HTTP verified at ${new Date(job.link_verified_at).toLocaleString()}`
-                          : 'Verified HTTPS apply link'
-                      }
-                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30"
-                    >
-                      <ShieldCheck className="w-3 h-3" />
-                      Verified Link ✓
-                    </span>
-
-                    <span
-                      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold border ${
-                        deadline.closingSoon
-                          ? 'bg-amber-500/15 text-amber-300 border-amber-500/35'
-                          : 'bg-emerald-500/10 text-emerald-300 border-emerald-500/25'
-                      }`}
-                    >
-                      <Hourglass className="w-3 h-3" />
-                      {deadline.label}
-                    </span>
-
-                    <span className="px-2 py-0.5 rounded-full bg-white/5 border border-white/10 text-[11px] text-slate-200">
-                      {workModeLabel(job.work_mode)}
-                    </span>
-
-                    <span className="inline-flex items-center gap-1 text-slate-400">
-                      <MapPin className="w-3.5 h-3.5 text-slate-500" />
-                      {(job.locations || []).join(', ') || 'Remote'}
-                    </span>
-
-                    <span className="text-indigo-200 font-semibold">{job.compensation}</span>
-                  </div>
-
-                  {/* Visual Eligibility Pills */}
-                  <div className="flex flex-wrap gap-1.5">
-                    {job.eligibility.badges.map((b, i) => (
-                      <span
-                        key={i}
-                        className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold border ${badgeToneClass(
-                          b.tone
-                        )}`}
-                      >
-                        {b.label}
-                      </span>
-                    ))}
-                  </div>
-
-                  <p className="text-xs text-slate-400 line-clamp-2 leading-relaxed">
-                    {job.description_snippet}
-                  </p>
-
-                  {/* Skill Tags */}
-                  <div className="flex flex-wrap gap-1.5">
-                    {(job.required_skills || []).slice(0, 7).map((skill) => {
-                      const has = matchedSet.has(skill.toLowerCase());
-                      return (
-                        <span
-                          key={skill}
-                          className={`px-2 py-0.5 rounded-lg text-[11px] border ${
-                            has
-                              ? 'bg-emerald-500/10 border-emerald-500/25 text-emerald-300'
-                              : 'bg-slate-950/60 border-white/10 text-slate-400'
-                          }`}
-                        >
-                          {has ? '✓ ' : ''}
-                          {skill}
-                        </span>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                {/* Primary CTAs */}
-                <div className="pt-3 border-t border-white/10 flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2.5">
-                    {job.applicationStatus ? (
-                      <button
-                        type="button"
-                        onClick={() => job.applicationId && onOpenApplication(job.applicationId)}
-                        className="inline-flex items-center gap-2 hover:opacity-85 transition"
-                      >
-                        <StatusPill status={job.applicationStatus} />
-                        <span className="text-[11px] text-slate-400 underline">Drawer</span>
-                      </button>
-                    ) : (
-                      <span className="text-[11px] text-slate-500 inline-flex items-center gap-1">
-                        <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
-                        {job.opportunity_type === 'internship' ? 'Internship' : 'Full-Time'}
-                      </span>
-                    )}
-
-                    <button
-                      type="button"
-                      disabled={reportingId === job.id}
-                      onClick={() => handleReportDeadLink(job)}
-                      title="Mark this listing as expired / closed and remove from feed"
-                      className="text-[11px] text-slate-500 hover:text-rose-300 inline-flex items-center gap-1 transition disabled:opacity-50"
-                    >
-                      <Flag className="w-3 h-3" />
-                      {reportingId === job.id ? 'Reporting...' : 'Report Dead Link'}
-                    </button>
-                  </div>
-
-                  <div className="flex items-center gap-2">
-                    <a
-                      href={job.verified_apply_url}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="px-3.5 py-1.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/15 text-xs font-semibold text-slate-100 inline-flex items-center gap-1.5 transition"
-                    >
-                      Direct Apply ↗
-                      <ExternalLink className="w-3 h-3" />
-                    </a>
-
-                    {!job.applicationStatus || job.applicationStatus === 'Discovered / Queued' ? (
-                      <button
-                        type="button"
-                        disabled={queueingId === job.id}
-                        onClick={() => handleQueueForAutoApply(job)}
-                        className="px-3.5 py-1.5 rounded-xl bg-indigo-500 hover:bg-indigo-400 text-white text-xs font-semibold inline-flex items-center gap-1.5 shadow shadow-indigo-500/25 transition disabled:opacity-60"
-                      >
-                        {job.applicationStatus === 'Discovered / Queued' ? (
-                          <Zap className="w-3.5 h-3.5" />
-                        ) : (
-                          <Sparkles className="w-3.5 h-3.5" />
-                        )}
-                        {queueingId === job.id
-                          ? 'Saving...'
-                          : job.applicationStatus === 'Discovered / Queued'
-                            ? 'Approve & Submit'
-                            : 'Queue for Auto-Apply'}
-                      </button>
-                    ) : null}
-                  </div>
-                </div>
+                </SpotlightCard>
               </motion.div>
             );
           })}
         </div>
       )}
+
+      <JobDetailDrawer
+        job={selectedJob}
+        busy={selectedJob ? queueingId === selectedJob.id : false}
+        onClose={() => setSelectedJob(null)}
+        onQueueOrApply={handleQueueForAutoApply}
+        onToast={onToast}
+      />
     </div>
   );
 }

@@ -4,11 +4,13 @@ import helmet from 'helmet';
 import morgan from 'morgan';
 import { env } from './config/env.js';
 import { db } from './db/client.js';
+import analyticsRoutes from './routes/analyticsRoutes.js';
 import applicationRoutes from './routes/applicationRoutes.js';
 import authRoutes from './routes/authRoutes.js';
 import gmailRoutes from './routes/gmailRoutes.js';
 import jobsRoutes from './routes/jobs.js';
 import profileRoutes from './routes/profileRoutes.js';
+import qaVaultRoutes from './routes/qaVaultRoutes.js';
 
 export function createApp() {
   const app = express();
@@ -28,7 +30,7 @@ export function createApp() {
   app.get('/api/health', (_req, res) => {
     res.json({
       status: 'ok',
-      service: 'applypulse-api',
+      service: 'rolesync-api',
       dbMode: db.getMode(),
       timestamp: new Date().toISOString(),
     });
@@ -36,9 +38,11 @@ export function createApp() {
 
   app.use('/api/auth', authRoutes);
   app.use('/api/profile', profileRoutes);
+  app.use('/api/qa-vault', qaVaultRoutes);
   app.use('/api/jobs', jobsRoutes);
   app.use('/api/applications', applicationRoutes);
   app.use('/api/gmail', gmailRoutes);
+  app.use('/api/analytics', analyticsRoutes);
 
   app.use((err: Error, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
     console.error('Unhandled express error:', err);

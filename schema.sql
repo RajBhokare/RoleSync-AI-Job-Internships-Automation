@@ -1,5 +1,5 @@
 -- ==============================================================================
--- ApplyPulse Database Schema (PostgreSQL / Supabase Compatible)
+-- RoleSync Database Schema (PostgreSQL / Supabase Compatible)
 -- Multi-Tenant SaaS with Row-Level Security (RLS) Policies & Audit Indexes
 -- ==============================================================================
 
@@ -101,6 +101,29 @@ CREATE TRIGGER trg_user_profiles_updated_at
   FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
 
 -- ==============================================================================
+-- 2B. Q&A MEMORY VAULT (Reusable Application Screener Answers per Tenant)
+-- ==============================================================================
+CREATE TABLE IF NOT EXISTS public.qa_memory_vault (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id UUID NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
+  question_key TEXT NOT NULL,
+  question_variants TEXT[] NOT NULL DEFAULT ARRAY[]::TEXT[],
+  answer_text TEXT NOT NULL DEFAULT '',
+  category TEXT NOT NULL DEFAULT 'custom' CHECK (
+    category IN ('availability', 'compensation', 'motivation', 'work_auth', 'custom')
+  ),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  CONSTRAINT uq_user_qa_question_key UNIQUE (user_id, question_key)
+);
+
+CREATE INDEX IF NOT EXISTS idx_qa_memory_vault_user_id ON public.qa_memory_vault (user_id);
+
+DROP TRIGGER IF EXISTS trg_qa_memory_vault_updated_at ON public.qa_memory_vault;
+CREATE TRIGGER trg_qa_memory_vault_updated_at
+  BEFORE UPDATE ON public.qa_memory_vault
+  FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
+
+-- ==============================================================================
 -- 3. JOB LISTINGS (RoleSync Multi-Platform Live & Non-Expired Aggregated Feed)
 -- ==============================================================================
 DO $$
@@ -172,6 +195,7 @@ CREATE TABLE IF NOT EXISTS public.sync_runs (
   platform TEXT NOT NULL,
   fetched_count INTEGER NOT NULL DEFAULT 0,
   new_inserted INTEGER NOT NULL DEFAULT 0,
+  dead_links_rejected INTEGER NOT NULL DEFAULT 0,
   expired_deactivated INTEGER NOT NULL DEFAULT 0,
   status TEXT NOT NULL DEFAULT 'success' CHECK (status IN ('success', 'partial', 'failed', 'skipped')),
   error_message TEXT,
@@ -200,10 +224,12 @@ CREATE TABLE IF NOT EXISTS public.applications (
     )
   ),
   apply_method TEXT NOT NULL DEFAULT 'auto_apply' CHECK (apply_method IN ('auto_apply', 'one_click', 'manual')),
+  interview_round INTEGER NOT NULL DEFAULT 0,
   match_score INTEGER NOT NULL DEFAULT 0 CHECK (match_score BETWEEN 0 AND 100),
   is_eligible BOOLEAN NOT NULL DEFAULT TRUE,
   eligibility_breakdown JSONB NOT NULL DEFAULT '{}'::jsonb,
   tailored_pitch TEXT NOT NULL DEFAULT '',
+  outreach_draft TEXT NOT NULL DEFAULT '',
   application_payload JSONB NOT NULL DEFAULT '{}'::jsonb,
   resume_filename TEXT,
   resume_version INTEGER NOT NULL DEFAULT 1,
@@ -297,6 +323,10 @@ CREATE TABLE IF NOT EXISTS public.filtered_emails (
   detected_role TEXT NOT NULL DEFAULT '',
   linked_application_id UUID REFERENCES public.applications(id) ON DELETE SET NULL,
   status_applied_to_app TEXT,
+  extracted_deadline TIMESTAMPTZ,
+  deadline_label TEXT,
+  action_link TEXT,
+  is_read BOOLEAN NOT NULL DEFAULT FALSE,
   received_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   CONSTRAINT uq_user_gmail_message UNIQUE (user_id, gmail_message_id)
@@ -310,6 +340,7 @@ CREATE INDEX IF NOT EXISTS idx_filtered_emails_linked_app ON public.filtered_ema
 -- ==============================================================================
 ALTER TABLE public.users ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.user_profiles ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.qa_memory_vault ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.job_listings ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.applications ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.application_logs ENABLE ROW LEVEL SECURITY;
@@ -325,6 +356,12 @@ CREATE POLICY users_isolation_policy ON public.users
 -- User Profiles policy
 DROP POLICY IF EXISTS user_profiles_isolation_policy ON public.user_profiles;
 CREATE POLICY user_profiles_isolation_policy ON public.user_profiles
+  USING (user_id = public.current_app_user_id())
+  WITH CHECK (user_id = public.current_app_user_id());
+
+-- Q&A Memory Vault policy
+DROP POLICY IF EXISTS qa_memory_vault_isolation_policy ON public.qa_memory_vault;
+CREATE POLICY qa_memory_vault_isolation_policy ON public.qa_memory_vault
   USING (user_id = public.current_app_user_id())
   WITH CHECK (user_id = public.current_app_user_id());
 

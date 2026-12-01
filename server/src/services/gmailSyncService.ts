@@ -217,7 +217,7 @@ export function buildSandboxMixedInbox(userCompanies: string[]): RawEmailInput[]
       senderEmail: `talent@${normalizeCompany(primaryCompany) || 'razorpay'}.com`,
       subject: `${primaryCompany} Online Assessment Invitation — Software Engineering Intern`,
       snippet: `Congratulations! You have been shortlisted for the ${primaryCompany} HackerRank Coding Test.`,
-      bodyText: `Hi Candidate,\n\nThank you for applying to ${primaryCompany} for the Software Engineering Intern role. We are excited to invite you to the Online Assessment (OA) on HackerRank. Please complete the 90-minute coding assessment within 48 hours.\n\nBest,\n${primaryCompany} Talent Team`,
+      bodyText: `Hi Candidate,\n\nThank you for applying to ${primaryCompany} for the Software Engineering Intern role. We are excited to invite you to the Online Assessment (OA) on HackerRank. Please complete the 90-minute coding assessment within 48 hours at https://www.hackerrank.com/challenges .\n\nBest,\n${primaryCompany} Talent Team`,
       receivedAt: ago(14),
     },
     {
@@ -227,7 +227,7 @@ export function buildSandboxMixedInbox(userCompanies: string[]): RawEmailInput[]
       senderEmail: `careers@no-reply.ashbyhq.com`,
       subject: `Interview Invitation: ${secondaryCompany} Backend Platform Intern`,
       snippet: `We would love to invite you to schedule your technical interview round with our engineering lead.`,
-      bodyText: `Hello,\n\nOur engineering team reviewed your GitHub and application for Backend Platform Intern at ${secondaryCompany}. Please pick a slot on Calendly for your 45-minute technical interview invitation (Next Round).\n\nRegards,\n${secondaryCompany} Recruiting`,
+      bodyText: `Hello,\n\nOur engineering team reviewed your GitHub and application for Backend Platform Intern at ${secondaryCompany}. Please pick a slot within 36 hours on Calendly (https://calendly.com) for your 45-minute technical interview invitation (Next Round).\n\nRegards,\n${secondaryCompany} Recruiting`,
       receivedAt: ago(38),
     },
     {
@@ -407,15 +407,24 @@ export async function processAndSyncIncomingEmails(
 
     let statusApplied: string | null = null;
     if (matchedApp && classification.targetAppStatus) {
-      if (shouldTransitionStatus(matchedApp.status, classification.targetAppStatus)) {
+      const shouldIncrementRound = classification.category === 'INTERVIEW_INVITE';
+      if (
+        shouldTransitionStatus(matchedApp.status, classification.targetAppStatus) ||
+        (shouldIncrementRound && matchedApp.status === 'Shortlisted / OA')
+      ) {
+        const nextStatus = shouldTransitionStatus(matchedApp.status, classification.targetAppStatus)
+          ? classification.targetAppStatus
+          : matchedApp.status;
         await db.query(
           `UPDATE public.applications
-           SET status = $1, last_status_change_at = NOW()
-           WHERE id = $2 AND user_id = $3`,
-          [classification.targetAppStatus, matchedApp.id, userId]
+           SET status = $1,
+               interview_round = CASE WHEN $2 THEN GREATEST(COALESCE(interview_round, 0) + 1, 1) ELSE COALESCE(interview_round, 0) END,
+               last_status_change_at = NOW()
+           WHERE id = $3 AND user_id = $4`,
+          [nextStatus, shouldIncrementRound, matchedApp.id, userId]
         );
-        matchedApp.status = classification.targetAppStatus;
-        statusApplied = classification.targetAppStatus;
+        matchedApp.status = nextStatus;
+        statusApplied = nextStatus;
         applicationsUpdated += 1;
 
         await db.query(
@@ -425,7 +434,7 @@ export async function processAndSyncIncomingEmails(
             userId,
             matchedApp.id,
             matchedApp.job_id,
-            `Auto-updated ${matchedApp.company_name} (${matchedApp.title}) to "${classification.targetAppStatus}" from email: "${raw.subject}".`,
+            `Auto-updated ${matchedApp.company_name} (${matchedApp.title}) to "${nextStatus}" from email: "${raw.subject}".`,
             JSON.stringify({ category: classification.category, sender: raw.senderEmail }),
           ]
         );
@@ -436,15 +445,20 @@ export async function processAndSyncIncomingEmails(
       `INSERT INTO public.filtered_emails (
         user_id, gmail_message_id, thread_id, sender_name, sender_email, sender_domain,
         subject, snippet, body_text, category, confidence, classification_reason,
-        detected_company, detected_role, linked_application_id, status_applied_to_app, received_at
+        detected_company, detected_role, linked_application_id, status_applied_to_app,
+        extracted_deadline, deadline_label, action_link, is_read, received_at
       ) VALUES (
         $1, $2, $3, $4, $5, $6,
         $7, $8, $9, $10, $11, $12,
-        $13, $14, $15, $16, $17
+        $13, $14, $15, $16,
+        $17, $18, $19, FALSE, $20
       )
       ON CONFLICT (user_id, gmail_message_id) DO UPDATE SET
         linked_application_id = COALESCE(public.filtered_emails.linked_application_id, EXCLUDED.linked_application_id),
-        status_applied_to_app = COALESCE(public.filtered_emails.status_applied_to_app, EXCLUDED.status_applied_to_app)
+        status_applied_to_app = COALESCE(public.filtered_emails.status_applied_to_app, EXCLUDED.status_applied_to_app),
+        extracted_deadline = COALESCE(public.filtered_emails.extracted_deadline, EXCLUDED.extracted_deadline),
+        deadline_label = COALESCE(public.filtered_emails.deadline_label, EXCLUDED.deadline_label),
+        action_link = COALESCE(public.filtered_emails.action_link, EXCLUDED.action_link)
       RETURNING *`,
       [
         userId,
@@ -463,6 +477,9 @@ export async function processAndSyncIncomingEmails(
         classification.detectedRole || matchedApp?.title || '',
         matchedApp?.id || null,
         statusApplied,
+        classification.extractedDeadline ?? null,
+        classification.deadlineLabel ?? null,
+        classification.actionLink ?? null,
         raw.receivedAt,
       ]
     );

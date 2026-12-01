@@ -7,13 +7,15 @@ import type {
   UserProfile,
 } from '../types/domain.js';
 import { evaluateEligibility } from './eligibilityEngine.js';
-import { generateTailoredPitch } from './pitchService.js';
+import { generateOutreachDraft, generateTailoredPitch } from './pitchService.js';
+import { listQaVaultEntries, mapQaAnswersForPayload } from './qaVaultService.js';
 
 export function buildStandardApplicationPayload(
   user: User,
   profile: UserProfile,
   job: JobListing,
-  tailoredPitch: string
+  tailoredPitch: string,
+  qaAnswers: Record<string, string> = {}
 ): Record<string, unknown> {
   return {
     targetPlatform: job.primary_platform,
@@ -42,6 +44,7 @@ export function buildStandardApplicationPayload(
       storagePath: profile.resume_storage_path || null,
     },
     coverPitch: tailoredPitch,
+    qaAnswers,
     submittedVia: 'RoleSync Automation Engine',
   };
 }
@@ -98,6 +101,9 @@ export async function runAutoApplyForUser(
            ORDER BY posted_at DESC LIMIT 35`
         );
 
+  const qaEntries = await listQaVaultEntries(userId);
+  const qaAnswers = mapQaAnswersForPayload(qaEntries);
+
   let autoAppliedCount = 0;
   let queuedCount = 0;
   let skippedDuplicates = 0;
@@ -145,18 +151,19 @@ export async function runAutoApplyForUser(
     }
 
     const pitch = await generateTailoredPitch(user, profile, job, eligibility);
-    const payload = buildStandardApplicationPayload(user, profile, job, pitch);
+    const outreachDraft = await generateOutreachDraft(user, profile, job, eligibility);
+    const payload = buildStandardApplicationPayload(user, profile, job, pitch, qaAnswers);
 
     if (shouldAutoApply) {
       const { rows } = await db.query<Application>(
         `INSERT INTO public.applications (
           user_id, job_id, company_normalized, role_normalized, status, apply_method,
-          match_score, is_eligible, eligibility_breakdown, tailored_pitch, application_payload,
+          match_score, is_eligible, eligibility_breakdown, tailored_pitch, outreach_draft, application_payload,
           resume_filename, resume_version, applied_at, last_status_change_at
         ) VALUES (
           $1, $2, $3, $4, 'Submitted', 'auto_apply',
-          $5, $6, $7::jsonb, $8, $9::jsonb,
-          $10, $11, NOW(), NOW()
+          $5, $6, $7::jsonb, $8, $9, $10::jsonb,
+          $11, $12, NOW(), NOW()
         )
         ON CONFLICT (user_id, job_id) DO NOTHING
         RETURNING *`,
@@ -169,6 +176,7 @@ export async function runAutoApplyForUser(
           eligibility.isEligible,
           JSON.stringify(eligibility),
           pitch,
+          outreachDraft,
           JSON.stringify(payload),
           profile.resume_filename || 'profile_resume.pdf',
           profile.resume_version || 1,
@@ -192,12 +200,12 @@ export async function runAutoApplyForUser(
       const { rows } = await db.query<Application>(
         `INSERT INTO public.applications (
           user_id, job_id, company_normalized, role_normalized, status, apply_method,
-          match_score, is_eligible, eligibility_breakdown, tailored_pitch, application_payload,
+          match_score, is_eligible, eligibility_breakdown, tailored_pitch, outreach_draft, application_payload,
           resume_filename, resume_version, applied_at, last_status_change_at
         ) VALUES (
           $1, $2, $3, $4, 'Discovered / Queued', 'one_click',
-          $5, $6, $7::jsonb, $8, $9::jsonb,
-          $10, $11, NULL, NOW()
+          $5, $6, $7::jsonb, $8, $9, $10::jsonb,
+          $11, $12, NULL, NOW()
         )
         ON CONFLICT (user_id, job_id) DO NOTHING
         RETURNING *`,
@@ -210,6 +218,7 @@ export async function runAutoApplyForUser(
           eligibility.isEligible,
           JSON.stringify(eligibility),
           pitch,
+          outreachDraft,
           JSON.stringify(payload),
           profile.resume_filename || 'profile_resume.pdf',
           profile.resume_version || 1,
@@ -281,21 +290,25 @@ export async function applyToJobOneClick(
     }
   }
 
+  const qaEntries = await listQaVaultEntries(user.id);
+  const qaAnswers = mapQaAnswersForPayload(qaEntries);
+
   const eligibility = evaluateEligibility(job, profile);
   const pitch =
     customPitch?.trim() || (await generateTailoredPitch(user, profile, job, eligibility));
-  const payload = buildStandardApplicationPayload(user, profile, job, pitch);
+  const outreachDraft = await generateOutreachDraft(user, profile, job, eligibility);
+  const payload = buildStandardApplicationPayload(user, profile, job, pitch, qaAnswers);
   const targetStatus = queueOnly ? 'Discovered / Queued' : 'Submitted';
 
   const { rows } = await db.query<Application>(
     `INSERT INTO public.applications (
       user_id, job_id, company_normalized, role_normalized, status, apply_method,
-      match_score, is_eligible, eligibility_breakdown, tailored_pitch, application_payload,
+      match_score, is_eligible, eligibility_breakdown, tailored_pitch, outreach_draft, application_payload,
       resume_filename, resume_version, applied_at, last_status_change_at
     ) VALUES (
       $1, $2, $3, $4, $5, 'one_click',
-      $6, $7, $8::jsonb, $9, $10::jsonb,
-      $11, $12, ${queueOnly ? 'NULL' : 'NOW()'}, NOW()
+      $6, $7, $8::jsonb, $9, $10, $11::jsonb,
+      $12, $13, ${queueOnly ? 'NULL' : 'NOW()'}, NOW()
     )
     ON CONFLICT (user_id, job_id) DO UPDATE SET
       status = EXCLUDED.status,
@@ -304,6 +317,7 @@ export async function applyToJobOneClick(
       is_eligible = EXCLUDED.is_eligible,
       eligibility_breakdown = EXCLUDED.eligibility_breakdown,
       tailored_pitch = EXCLUDED.tailored_pitch,
+      outreach_draft = COALESCE(NULLIF(public.applications.outreach_draft, ''), EXCLUDED.outreach_draft),
       application_payload = EXCLUDED.application_payload,
       resume_filename = EXCLUDED.resume_filename,
       resume_version = EXCLUDED.resume_version,
@@ -320,6 +334,7 @@ export async function applyToJobOneClick(
       eligibility.isEligible,
       JSON.stringify(eligibility),
       pitch,
+      outreachDraft,
       JSON.stringify(payload),
       profile.resume_filename || 'profile_resume.pdf',
       profile.resume_version || 1,

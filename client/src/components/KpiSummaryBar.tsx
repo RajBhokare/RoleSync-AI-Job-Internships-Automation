@@ -1,12 +1,5 @@
-import {
-  Award,
-  CheckCircle2,
-  Clock,
-  FileCheck2,
-  Sparkles,
-  XCircle,
-  Zap,
-} from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { animate } from 'framer-motion';
 import type { ApplicationKpis } from '../types';
 
 interface KpiSummaryBarProps {
@@ -14,73 +7,91 @@ interface KpiSummaryBarProps {
   onSelectTarget?: (tab: 'feed' | 'queue' | 'tracker', statusFilter?: string) => void;
 }
 
+function AnimatedNumber({ value }: { value: number }) {
+  const [display, setDisplay] = useState(value);
+  const prevRef = useRef(value);
+
+  useEffect(() => {
+    const controls = animate(prevRef.current, value, {
+      duration: 0.45,
+      ease: 'easeOut',
+      onUpdate: (latest) => setDisplay(Math.round(latest)),
+    });
+    prevRef.current = value;
+    return () => controls.stop();
+  }, [value]);
+
+  return <span className="tabular-nums font-mono">{display}</span>;
+}
+
 export function KpiSummaryBar({ kpis, onSelectTarget }: KpiSummaryBarProps) {
-  const cards = [
+  const items = [
     {
-      label: 'New Eligible Today',
+      label: 'New Eligible',
       value: kpis.newEligibleToday,
-      icon: Sparkles,
-      tone: 'text-sky-300 bg-sky-500/10 border-sky-500/25',
+      sub: `+${kpis.newEligibleToday} today`,
+      dot: 'bg-emerald-400',
       onClick: () => onSelectTarget?.('feed'),
     },
     {
       label: 'Auto-Applied',
       value: kpis.autoApplied,
-      icon: Zap,
-      tone: 'text-indigo-300 bg-indigo-500/10 border-indigo-500/25',
+      sub: `${kpis.queued} in queue`,
+      dot: 'bg-indigo-400',
       onClick: () => onSelectTarget?.('queue'),
     },
     {
       label: 'Submitted',
       value: kpis.submitted,
-      icon: FileCheck2,
-      tone: 'text-blue-300 bg-blue-500/10 border-blue-500/25',
+      sub: 'Active apps',
+      dot: 'bg-indigo-400',
       onClick: () => onSelectTarget?.('tracker', 'Submitted'),
     },
     {
-      label: 'Under Review / Assessment',
+      label: 'Assessment / OA',
       value: kpis.underReviewAssessment,
-      icon: Clock,
-      tone: 'text-amber-300 bg-amber-500/10 border-amber-500/25',
+      sub: 'Shortlisted',
+      dot: 'bg-amber-400',
       onClick: () => onSelectTarget?.('tracker', 'Shortlisted / OA'),
     },
     {
-      label: 'Approved / Offers',
+      label: 'Offers',
       value: kpis.approvedOffers,
-      icon: Award,
-      tone: 'text-emerald-300 bg-emerald-500/10 border-emerald-500/25',
+      sub: 'Approved',
+      dot: 'bg-emerald-400',
       onClick: () => onSelectTarget?.('tracker', 'Approved / Offer'),
     },
     {
       label: 'Rejected',
       value: kpis.rejected,
-      icon: XCircle,
-      tone: 'text-rose-300 bg-rose-500/10 border-rose-500/25',
+      sub: 'Closed',
+      dot: 'bg-rose-400',
       onClick: () => onSelectTarget?.('tracker', 'Rejected'),
     },
   ];
 
   return (
-    <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-6 gap-3">
-      {cards.map((card) => (
+    <div className="surface-card rounded-xl overflow-hidden grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 divide-y md:divide-y-0 md:divide-x divide-zinc-200 dark:divide-white/[0.08]">
+      {items.map((item) => (
         <button
-          key={card.label}
+          key={item.label}
           type="button"
-          onClick={card.onClick}
-          className="glass-card rounded-2xl p-3.5 text-left hover:border-white/25 transition group"
+          onClick={item.onClick}
+          className="py-3.5 px-4 text-left hover:bg-zinc-50 dark:hover:bg-[#16161B] transition-colors group"
         >
-          <div className="flex items-center justify-between gap-2 mb-2">
-            <span className="text-[11px] font-medium text-slate-400 group-hover:text-slate-300 truncate">
-              {card.label}
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[11px] font-medium text-zinc-500 dark:text-zinc-400 group-hover:text-zinc-800 dark:group-hover:text-zinc-200 truncate">
+              {item.label}
             </span>
-            <span className={`p-1.5 rounded-lg border ${card.tone}`}>
-              <card.icon className="w-3.5 h-3.5" />
-            </span>
+            <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${item.dot}`} />
           </div>
-          <div className="text-2xl font-bold text-white tabular-nums">{card.value}</div>
-          <div className="mt-1 flex items-center gap-1 text-[10px] text-slate-500">
-            <CheckCircle2 className="w-3 h-3 text-slate-500" />
-            Live tenant metric
+          <div className="mt-1.5 flex items-baseline justify-between gap-2">
+            <span className="text-xl font-semibold tracking-tight text-zinc-900 dark:text-zinc-100">
+              <AnimatedNumber value={item.value} />
+            </span>
+            <span className="text-[11px] font-mono text-zinc-400 dark:text-zinc-500 truncate">
+              {item.sub}
+            </span>
           </div>
         </button>
       ))}

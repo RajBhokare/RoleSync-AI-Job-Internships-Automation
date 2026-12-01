@@ -84,10 +84,30 @@ export interface SyncRun {
   platform: string;
   fetched_count: number;
   new_inserted: number;
+  dead_links_rejected?: number;
   expired_deactivated: number;
   status: 'success' | 'partial' | 'failed' | 'skipped';
   error_message: string | null;
   ran_at: string;
+}
+
+export type QaCategory = 'availability' | 'compensation' | 'motivation' | 'work_auth' | 'custom';
+
+export interface QaVaultEntry {
+  id: string;
+  user_id: string;
+  question_key: string;
+  question_variants: string[];
+  answer_text: string;
+  category: QaCategory;
+  updated_at: string;
+}
+
+export interface AtsKeywordAnalysis {
+  matchedKeywords: string[];
+  missingKeywords: string[];
+  resumeMatchRatio: number;
+  honestSummary: string;
 }
 
 export interface User {
@@ -191,10 +211,12 @@ export interface Application {
   role_normalized: string;
   status: ApplicationStatus;
   apply_method: 'auto_apply' | 'one_click' | 'manual';
+  interview_round: number;
   match_score: number;
   is_eligible: boolean;
   eligibility_breakdown: EligibilityBreakdown;
   tailored_pitch: string;
+  outreach_draft: string;
   application_payload: Record<string, unknown>;
   resume_filename: string | null;
   resume_version: number;
@@ -233,6 +255,10 @@ export interface FilteredEmail {
   detected_role: string;
   linked_application_id: string | null;
   status_applied_to_app: string | null;
+  extracted_deadline: string | null;
+  deadline_label: string | null;
+  action_link: string | null;
+  is_read: boolean;
   received_at: string;
   created_at: string;
 }

@@ -97,6 +97,7 @@ export interface UserProfile {
   resume_filename: string | null;
   resume_storage_path: string | null;
   resume_mime_type: string | null;
+  resume_text?: string | null;
   resume_version: number;
   resume_updated_at: string | null;
   opportunity_type: ProfileOpportunityType;
@@ -132,6 +133,25 @@ export interface EligibilityBreakdown {
   reasons: string[];
 }
 
+export interface AtsKeywordAnalysis {
+  matchedKeywords: string[];
+  missingKeywords: string[];
+  resumeMatchRatio: number;
+  honestSummary: string;
+}
+
+export type QaCategory = 'availability' | 'compensation' | 'motivation' | 'work_auth' | 'custom';
+
+export interface QaVaultEntry {
+  id: string;
+  user_id: string;
+  question_key: string;
+  question_variants: string[];
+  answer_text: string;
+  category: QaCategory;
+  updated_at: string;
+}
+
 export interface EnrichedJob {
   id: string;
   dedupe_hash: string;
@@ -157,6 +177,7 @@ export interface EnrichedJob {
   expires_at: string;
   is_active: boolean;
   eligibility: EligibilityBreakdown;
+  atsAnalysis?: AtsKeywordAnalysis;
   applicationStatus: ApplicationStatus | null;
   applicationId: string | null;
   applyMethod: string | null;
@@ -177,10 +198,12 @@ export interface ApplicationRecord {
   job_id: string;
   status: ApplicationStatus;
   apply_method: 'auto_apply' | 'one_click' | 'manual';
+  interview_round?: number;
   match_score: number;
   is_eligible: boolean;
   eligibility_breakdown: EligibilityBreakdown;
   tailored_pitch: string;
+  outreach_draft?: string;
   application_payload: Record<string, unknown>;
   resume_filename: string | null;
   resume_version: number;
@@ -205,6 +228,7 @@ export interface ApplicationRecord {
   min_cgpa: number;
   eligible_batches: string[];
   email_count?: number;
+  atsAnalysis?: AtsKeywordAnalysis;
 }
 
 export interface ApplicationKpis {
@@ -243,6 +267,7 @@ export interface GmailConnection {
 export interface FilteredEmail {
   id: string;
   gmail_message_id: string;
+  thread_id?: string | null;
   sender_name: string;
   sender_email: string;
   sender_domain: string;
@@ -256,6 +281,10 @@ export interface FilteredEmail {
   detected_role: string;
   linked_application_id: string | null;
   status_applied_to_app: string | null;
+  extracted_deadline?: string | null;
+  deadline_label?: string | null;
+  action_link?: string | null;
+  is_read?: boolean;
   received_at: string;
   app_status: ApplicationStatus | null;
   app_company: string | null;
@@ -269,4 +298,30 @@ export interface SyncReport {
   excludedNoiseCount: number;
   applicationsUpdated: number;
   excludedSamples: Array<{ subject: string; sender: string; reason: string }>;
+}
+
+export interface AnalyticsSummary {
+  funnel: Array<{ stage: string; count: number }>;
+  platformBreakdown: Array<{
+    platform: string;
+    total: number;
+    submitted: number;
+    shortlisted: number;
+    offers: number;
+    rejected: number;
+    responseRate: number;
+  }>;
+  topBlockingSkills: Array<{
+    skill: string;
+    blockedRolesCount: number;
+    rejectedMentions: number;
+    nearMatchMentions: number;
+    sampleCompanies: string[];
+  }>;
+  totals: {
+    activeLiveJobs: number;
+    eligibleJobsCount: number;
+    nearMatchJobsCount: number;
+    responseRate: number;
+  };
 }

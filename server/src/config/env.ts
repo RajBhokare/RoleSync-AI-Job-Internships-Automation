@@ -32,16 +32,20 @@ export const env = {
   SUPABASE_SERVICE_ROLE_KEY: (process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim(),
   SUPABASE_RESUME_BUCKET: process.env.SUPABASE_RESUME_BUCKET || 'resumes',
 
-  JWT_SECRET: process.env.JWT_SECRET || 'applypulse-dev-jwt-secret-change-in-production-2026',
+  JWT_SECRET: process.env.JWT_SECRET || 'rolesync-dev-jwt-secret-change-in-production-2026',
   JWT_EXPIRES_IN: process.env.JWT_EXPIRES_IN || '7d',
-  TOKEN_ENCRYPTION_KEY: process.env.TOKEN_ENCRYPTION_KEY || 'applypulse-dev-token-encryption-key-32b',
+  TOKEN_ENCRYPTION_KEY: process.env.TOKEN_ENCRYPTION_KEY || 'rolesync-dev-token-encryption-key-32b',
 
   GOOGLE_CLIENT_ID: (process.env.GOOGLE_CLIENT_ID || '').trim(),
   GOOGLE_CLIENT_SECRET: (process.env.GOOGLE_CLIENT_SECRET || '').trim(),
   GOOGLE_AUTH_REDIRECT_URI:
-    process.env.GOOGLE_AUTH_REDIRECT_URI || 'http://localhost:4000/api/auth/google/callback',
+    process.env.GOOGLE_AUTH_REDIRECT_URI ||
+    process.env.GOOGLE_REDIRECT_URI ||
+    'http://localhost:4000/api/auth/google/callback',
   GOOGLE_GMAIL_REDIRECT_URI:
-    process.env.GOOGLE_GMAIL_REDIRECT_URI || 'http://localhost:4000/api/gmail/oauth/callback',
+    process.env.GOOGLE_GMAIL_REDIRECT_URI ||
+    process.env.GOOGLE_REDIRECT_URI ||
+    'http://localhost:4000/api/gmail/oauth/callback',
 
   JSEARCH_API_KEY: (process.env.JSEARCH_API_KEY || '').trim(),
   JSEARCH_QUERIES: (
@@ -57,6 +61,7 @@ export const env = {
   ENABLE_LIVE_WEB_ADAPTERS: process.env.ENABLE_LIVE_WEB_ADAPTERS !== 'false',
 
   GEMINI_API_KEY: (process.env.GEMINI_API_KEY || '').trim(),
+  GEMINI_MODEL: process.env.GEMINI_MODEL || 'gemini-2.0-flash',
   OPENAI_API_KEY: (process.env.OPENAI_API_KEY || '').trim(),
   AI_MODEL: process.env.AI_MODEL || 'gpt-4o-mini',
 
@@ -64,5 +69,5 @@ export const env = {
   JOB_SWEEP_CRON: process.env.JOB_SWEEP_CRON || '*/30 * * * *',
   JOB_INGEST_CRON: process.env.JOB_INGEST_CRON || '0 */2 * * *',
   GMAIL_SYNC_CRON: process.env.GMAIL_SYNC_CRON || '*/3 * * * *',
-  INGEST_WEBHOOK_SECRET: process.env.INGEST_WEBHOOK_SECRET || 'applypulse-webhook-dev-secret',
+  INGEST_WEBHOOK_SECRET: process.env.INGEST_WEBHOOK_SECRET || 'rolesync-webhook-dev-secret',
 };

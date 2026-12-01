@@ -1,7 +1,8 @@
 import { useRef, useState } from 'react';
-import { Download, Plus, Save, Shield, UploadCloud, X } from 'lucide-react';
+import { BookMarked, Download, Plus, Save, Shield, UploadCloud, User as UserIcon, X } from 'lucide-react';
 import { apiFetch, getResumeDownloadUrl } from '../lib/api';
 import type { ProfileOpportunityType, User, UserProfile, WorkMode } from '../types';
+import { QaVaultSection } from './QaVaultSection';
 
 interface SettingsProfileViewProps {
   user: User;
@@ -16,6 +17,7 @@ export function SettingsProfileView({
   onUpdated,
   onToast,
 }: SettingsProfileViewProps) {
+  const [sectionTab, setSectionTab] = useState<'profile' | 'qa-vault'>('profile');
   const [fullName, setFullName] = useState(user.full_name);
   const [degree, setDegree] = useState(profile.degree);
   const [branch, setBranch] = useState(profile.branch);
@@ -33,7 +35,6 @@ export function SettingsProfileView({
   );
   const [workModes, setWorkModes] = useState<WorkMode[]>(profile.work_modes || ['Remote']);
   const [minStipend, setMinStipend] = useState(profile.min_stipend_monthly);
-  const [minCtc, setMinCtc] = useState(profile.min_ctc_annual);
   const [threshold, setThreshold] = useState(profile.auto_apply_threshold);
   const [saving, setSaving] = useState(false);
   const [uploading, setUploading] = useState(false);
@@ -60,12 +61,11 @@ export function SettingsProfileView({
           opportunity_type: opportunityType,
           work_modes: workModes,
           min_stipend_monthly: minStipend,
-          min_ctc_annual: minCtc,
           auto_apply_threshold: threshold,
         }),
       });
       await onUpdated();
-      onToast('Profile & eligibility rules saved. Feed scores recalculated!', 'success');
+      onToast('Profile saved. Eligibility scores updated.', 'success');
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Failed to save settings', 'error');
     } finally {
@@ -86,7 +86,7 @@ export function SettingsProfileView({
         setSkills((prev) => Array.from(new Set([...prev, ...res.extracted.skills!])));
       }
       await onUpdated();
-      onToast('Resume uploaded & re-parsed into profile!', 'success');
+      onToast('Resume uploaded and parsed into profile.', 'success');
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Upload failed', 'error');
     } finally {
@@ -101,19 +101,52 @@ export function SettingsProfileView({
   };
 
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-      <form onSubmit={handleSave} className="lg:col-span-8 glass-card rounded-2xl p-6 space-y-5">
-        <div className="flex items-center justify-between border-b border-white/10 pb-3">
+    <div className="space-y-4">
+      <div className="inline-flex p-0.5 rounded-lg bg-zinc-100 dark:bg-white/[0.04] border border-zinc-200 dark:border-white/[0.08]">
+        <button
+          type="button"
+          onClick={() => setSectionTab('profile')}
+          className={`px-3 py-1.5 rounded-md text-xs font-medium inline-flex items-center gap-1.5 transition-colors ${
+            sectionTab === 'profile'
+              ? 'bg-white dark:bg-[#16161B] text-zinc-900 dark:text-zinc-100 shadow-sm'
+              : 'text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-200'
+          }`}
+        >
+          <UserIcon className="w-3.5 h-3.5" />
+          Profile &amp; Eligibility Rules
+        </button>
+        <button
+          type="button"
+          onClick={() => setSectionTab('qa-vault')}
+          className={`px-3 py-1.5 rounded-md text-xs font-medium inline-flex items-center gap-1.5 transition-colors ${
+            sectionTab === 'qa-vault'
+              ? 'bg-white dark:bg-[#16161B] text-zinc-900 dark:text-zinc-100 shadow-sm'
+              : 'text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-200'
+          }`}
+        >
+          <BookMarked className="w-3.5 h-3.5" />
+          Q&amp;A Memory Vault
+        </button>
+      </div>
+
+      {sectionTab === 'qa-vault' ? (
+        <QaVaultSection onToast={onToast} />
+      ) : (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+      <form onSubmit={handleSave} className="lg:col-span-8 surface-card rounded-xl p-6 space-y-5">
+        <div className="flex items-center justify-between border-b border-zinc-200 dark:border-white/[0.08] pb-3.5">
           <div>
-            <h2 className="text-base font-bold text-white">Academic Profile &amp; Eligibility Rules</h2>
-            <p className="text-xs text-slate-400">
-              Changes immediately update match percentages across all 5 job platforms.
+            <h2 className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+              Academic Profile &amp; Matching Rules
+            </h2>
+            <p className="text-xs text-zinc-500 dark:text-zinc-400">
+              Updates recalculate match scores across all active opportunities.
             </p>
           </div>
           <button
             type="submit"
             disabled={saving}
-            className="px-4 py-2 rounded-xl bg-indigo-500 hover:bg-indigo-400 text-white text-xs font-semibold inline-flex items-center gap-1.5"
+            className="px-3.5 py-2 rounded-lg btn-primary text-xs inline-flex items-center gap-1.5"
           >
             <Save className="w-3.5 h-3.5" />
             {saving ? 'Saving...' : 'Save Changes'}
@@ -122,85 +155,98 @@ export function SettingsProfileView({
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div>
-            <label className="block text-xs text-slate-300 mb-1">Full Name</label>
+            <label className="block text-xs font-medium text-zinc-700 dark:text-zinc-300 mb-1">
+              Full Name
+            </label>
             <input
               value={fullName}
               onChange={(e) => setFullName(e.target.value)}
-              className="w-full px-3 py-2 rounded-xl bg-slate-950/70 border border-white/10 text-xs text-white"
+              className="w-full px-3 py-1.5 rounded-lg input-field text-xs"
             />
           </div>
           <div>
-            <label className="block text-xs text-slate-300 mb-1">Degree &amp; Branch</label>
+            <label className="block text-xs font-medium text-zinc-700 dark:text-zinc-300 mb-1">
+              Degree &amp; Branch
+            </label>
             <div className="grid grid-cols-3 gap-2">
               <input
                 value={degree}
                 onChange={(e) => setDegree(e.target.value)}
-                className="px-3 py-2 rounded-xl bg-slate-950/70 border border-white/10 text-xs text-white"
+                className="px-3 py-1.5 rounded-lg input-field text-xs"
               />
               <input
                 value={branch}
                 onChange={(e) => setBranch(e.target.value)}
-                className="col-span-2 px-3 py-2 rounded-xl bg-slate-950/70 border border-white/10 text-xs text-white"
+                className="col-span-2 px-3 py-1.5 rounded-lg input-field text-xs"
               />
             </div>
           </div>
 
           <div className="grid grid-cols-3 gap-2">
             <div>
-              <label className="block text-xs text-slate-300 mb-1">Year</label>
+              <label className="block text-xs font-medium text-zinc-700 dark:text-zinc-300 mb-1">
+                Year
+              </label>
               <input
                 value={currentYear}
                 onChange={(e) => setCurrentYear(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl bg-slate-950/70 border border-white/10 text-xs text-white"
+                className="w-full px-3 py-1.5 rounded-lg input-field text-xs"
               />
             </div>
             <div>
-              <label className="block text-xs text-slate-300 mb-1">Grad Batch</label>
+              <label className="block text-xs font-medium text-zinc-700 dark:text-zinc-300 mb-1">
+                Batch
+              </label>
               <input
                 type="number"
                 value={graduationYear}
                 onChange={(e) => setGraduationYear(Number(e.target.value))}
-                className="w-full px-3 py-2 rounded-xl bg-slate-950/70 border border-white/10 text-xs text-white"
+                className="w-full px-3 py-1.5 rounded-lg input-field text-xs font-mono tabular-nums"
               />
             </div>
             <div>
-              <label className="block text-xs text-slate-300 mb-1">CGPA</label>
+              <label className="block text-xs font-medium text-zinc-700 dark:text-zinc-300 mb-1">
+                CGPA
+              </label>
               <input
                 type="number"
                 step="0.01"
                 value={cgpa}
                 onChange={(e) => setCgpa(Number(e.target.value))}
-                className="w-full px-3 py-2 rounded-xl bg-slate-950/70 border border-white/10 text-xs text-white"
+                className="w-full px-3 py-1.5 rounded-lg input-field text-xs font-mono tabular-nums"
               />
             </div>
           </div>
 
           <div>
-            <label className="block text-xs text-slate-300 mb-1">Active Backlogs</label>
+            <label className="block text-xs font-medium text-zinc-700 dark:text-zinc-300 mb-1">
+              Active Backlogs
+            </label>
             <div className="grid grid-cols-2 gap-2">
               {[false, true].map((val) => (
                 <button
                   key={String(val)}
                   type="button"
                   onClick={() => setHasActiveBacklogs(val)}
-                  className={`py-2 rounded-xl border text-xs font-semibold ${
+                  className={`py-1.5 rounded-lg border text-xs font-medium transition-colors ${
                     hasActiveBacklogs === val
                       ? val
-                        ? 'bg-rose-500/20 border-rose-500/40 text-rose-200'
-                        : 'bg-emerald-500/20 border-emerald-500/40 text-emerald-200'
-                      : 'bg-slate-950/60 border-white/10 text-slate-400'
+                        ? 'bg-rose-500/10 border-rose-500/30 text-rose-500'
+                        : 'bg-emerald-500/10 border-emerald-500/30 text-emerald-600 dark:text-emerald-400'
+                      : 'btn-secondary'
                   }`}
                 >
-                  {val ? 'Yes (Active)' : 'No Backlogs'}
+                  {val ? 'Active' : 'None'}
                 </button>
               ))}
             </div>
           </div>
         </div>
 
-        {/* Skills */}
         <div>
-          <label className="block text-xs text-slate-300 mb-1.5">Verified Skills</label>
+          <label className="block text-xs font-medium text-zinc-700 dark:text-zinc-300 mb-1.5">
+            Verified Skills
+          </label>
           <div className="flex gap-2 mb-2">
             <input
               value={skillInput}
@@ -215,7 +261,7 @@ export function SettingsProfileView({
                 }
               }}
               placeholder="Add skill & press Enter..."
-              className="flex-1 px-3 py-1.5 rounded-xl bg-slate-950/70 border border-white/10 text-xs text-white"
+              className="flex-1 px-3 py-1.5 rounded-lg input-field text-xs"
             />
             <button
               type="button"
@@ -225,7 +271,7 @@ export function SettingsProfileView({
                   setSkillInput('');
                 }
               }}
-              className="px-3 py-1.5 rounded-xl bg-indigo-500/20 border border-indigo-500/30 text-xs text-indigo-200 inline-flex items-center gap-1"
+              className="px-3 py-1.5 rounded-lg btn-secondary text-xs inline-flex items-center gap-1"
             >
               <Plus className="w-3.5 h-3.5" /> Add
             </button>
@@ -234,13 +280,10 @@ export function SettingsProfileView({
             {skills.map((s) => (
               <span
                 key={s}
-                className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-indigo-500/15 border border-indigo-500/30 text-indigo-200 text-xs"
+                className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-zinc-100 dark:bg-white/[0.06] border border-zinc-200 dark:border-white/[0.08] text-xs text-zinc-800 dark:text-zinc-200"
               >
                 {s}
-                <button
-                  type="button"
-                  onClick={() => setSkills(skills.filter((x) => x !== s))}
-                >
+                <button type="button" onClick={() => setSkills(skills.filter((x) => x !== s))}>
                   <X className="w-3 h-3" />
                 </button>
               </span>
@@ -248,14 +291,15 @@ export function SettingsProfileView({
           </div>
         </div>
 
-        {/* Preferences */}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div>
-            <label className="block text-xs text-slate-300 mb-1">Opportunity Type</label>
+            <label className="block text-xs font-medium text-zinc-700 dark:text-zinc-300 mb-1">
+              Opportunity Type
+            </label>
             <select
               value={opportunityType}
               onChange={(e) => setOpportunityType(e.target.value as ProfileOpportunityType)}
-              className="w-full px-3 py-2 rounded-xl bg-slate-950/70 border border-white/10 text-xs text-white"
+              className="w-full px-3 py-1.5 rounded-lg input-field text-xs"
             >
               <option value="Internship">Internship</option>
               <option value="Full-Time">Full-Time</option>
@@ -263,17 +307,17 @@ export function SettingsProfileView({
             </select>
           </div>
           <div>
-            <label className="block text-xs text-slate-300 mb-1">Work Modes</label>
-            <div className="grid grid-cols-3 gap-2">
+            <label className="block text-xs font-medium text-zinc-700 dark:text-zinc-300 mb-1">
+              Work Modes
+            </label>
+            <div className="grid grid-cols-3 gap-1.5">
               {(['Remote', 'Hybrid', 'On-Site'] as const).map((wm) => (
                 <button
                   key={wm}
                   type="button"
                   onClick={() => toggleMode(wm)}
-                  className={`py-2 rounded-xl border text-xs font-semibold ${
-                    workModes.includes(wm)
-                      ? 'bg-emerald-500/20 border-emerald-500/40 text-emerald-200'
-                      : 'bg-slate-950/60 border-white/10 text-slate-400'
+                  className={`py-1.5 rounded-lg border text-xs font-medium transition-colors ${
+                    workModes.includes(wm) ? 'btn-primary' : 'btn-secondary'
                   }`}
                 >
                   {wm}
@@ -283,17 +327,19 @@ export function SettingsProfileView({
           </div>
 
           <div>
-            <label className="block text-xs text-slate-300 mb-1">Min Monthly Stipend (₹)</label>
+            <label className="block text-xs font-medium text-zinc-700 dark:text-zinc-300 mb-1">
+              Min Stipend (₹ / month)
+            </label>
             <input
               type="number"
               value={minStipend}
               onChange={(e) => setMinStipend(Number(e.target.value))}
-              className="w-full px-3 py-2 rounded-xl bg-slate-950/70 border border-white/10 text-xs text-white"
+              className="w-full px-3 py-1.5 rounded-lg input-field text-xs font-mono tabular-nums"
             />
           </div>
           <div>
-            <label className="block text-xs text-slate-300 mb-1">
-              Auto-Apply Match Threshold ({threshold}%)
+            <label className="block text-xs font-medium text-zinc-700 dark:text-zinc-300 mb-1">
+              Auto-Apply Threshold ({threshold}%)
             </label>
             <input
               type="range"
@@ -302,43 +348,44 @@ export function SettingsProfileView({
               step={5}
               value={threshold}
               onChange={(e) => setThreshold(Number(e.target.value))}
-              className="w-full accent-indigo-500 mt-2"
+              className="w-full accent-zinc-900 dark:accent-zinc-100 mt-2"
             />
           </div>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
           <input
             value={githubUrl}
             onChange={(e) => setGithubUrl(e.target.value)}
             placeholder="GitHub URL"
-            className="px-3 py-2 rounded-xl bg-slate-950/70 border border-white/10 text-xs text-white"
+            className="px-3 py-1.5 rounded-lg input-field text-xs"
           />
           <input
             value={linkedinUrl}
             onChange={(e) => setLinkedinUrl(e.target.value)}
             placeholder="LinkedIn URL"
-            className="px-3 py-2 rounded-xl bg-slate-950/70 border border-white/10 text-xs text-white"
+            className="px-3 py-1.5 rounded-lg input-field text-xs"
           />
           <input
             value={portfolioUrl}
             onChange={(e) => setPortfolioUrl(e.target.value)}
             placeholder="Portfolio URL"
-            className="px-3 py-2 rounded-xl bg-slate-950/70 border border-white/10 text-xs text-white"
+            className="px-3 py-1.5 rounded-lg input-field text-xs"
           />
         </div>
       </form>
 
-      {/* Resume & Multi-Tenant Security Card */}
       <div className="lg:col-span-4 space-y-4">
-        <div className="glass-card rounded-2xl p-5 space-y-3">
-          <h3 className="text-sm font-bold text-white">Resume Document</h3>
-          <div className="rounded-xl bg-slate-950/60 border border-white/10 p-3.5 text-xs space-y-1">
-            <div className="font-semibold text-white">
-              {profile.resume_filename || 'No resume uploaded yet'}
+        <div className="surface-card rounded-xl p-5 space-y-3">
+          <h3 className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+            Resume Document
+          </h3>
+          <div className="rounded-lg bg-zinc-50 dark:bg-[#09090B] border border-zinc-200 dark:border-white/[0.08] p-3 text-xs space-y-1">
+            <div className="font-medium text-zinc-900 dark:text-zinc-100">
+              {profile.resume_filename || 'No resume uploaded'}
             </div>
-            <div className="text-slate-400">
-              Version v{profile.resume_version} • Used for auto-apply payloads
+            <div className="font-mono text-[11px] text-zinc-500">
+              Version v{profile.resume_version}
             </div>
           </div>
 
@@ -358,15 +405,15 @@ export function SettingsProfileView({
               type="button"
               disabled={uploading}
               onClick={() => fileRef.current?.click()}
-              className="flex-1 py-2 px-3 rounded-xl bg-indigo-500/20 hover:bg-indigo-500/30 border border-indigo-500/30 text-indigo-200 text-xs font-semibold inline-flex items-center justify-center gap-1.5"
+              className="flex-1 py-2 px-3 rounded-lg btn-secondary text-xs inline-flex items-center justify-center gap-1.5"
             >
               <UploadCloud className="w-3.5 h-3.5" />
-              {uploading ? 'Parsing...' : 'Upload New Resume'}
+              {uploading ? 'Parsing...' : 'Upload New'}
             </button>
             {profile.resume_storage_path && (
               <a
                 href={getResumeDownloadUrl()}
-                className="py-2 px-3 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-slate-200 text-xs inline-flex items-center gap-1.5"
+                className="py-2 px-3 rounded-lg btn-secondary text-xs inline-flex items-center gap-1.5"
               >
                 <Download className="w-3.5 h-3.5" />
                 Download
@@ -375,19 +422,21 @@ export function SettingsProfileView({
           </div>
         </div>
 
-        <div className="glass-card rounded-2xl p-5 space-y-2.5">
-          <div className="flex items-center gap-2 text-sm font-bold text-white">
-            <Shield className="w-4 h-4 text-emerald-400" />
-            Multi-Tenant RLS Isolation
+        <div className="surface-card rounded-xl p-5 space-y-2">
+          <div className="flex items-center gap-2 text-xs font-semibold text-zinc-900 dark:text-zinc-100">
+            <Shield className="w-3.5 h-3.5 text-emerald-500" />
+            Workspace Security
           </div>
-          <p className="text-xs text-slate-400 leading-relaxed">
-            Your applications, Gmail tokens, and resume files are isolated via PostgreSQL Row-Level Security policies scoped strictly to your tenant ID.
+          <p className="text-xs text-zinc-500 dark:text-zinc-400 leading-relaxed">
+            Your applications, resume files, and OAuth tokens are isolated strictly to your RoleSync account.
           </p>
-          <div className="text-[11px] font-mono text-slate-300 bg-slate-950/70 border border-white/10 rounded-xl p-2.5 break-all">
-            Tenant UUID: {user.id}
+          <div className="text-[11px] font-mono text-zinc-500 bg-zinc-50 dark:bg-[#09090B] border border-zinc-200 dark:border-white/[0.08] rounded-lg p-2 break-all">
+            ID: {user.id}
           </div>
         </div>
       </div>
+    </div>
+      )}
     </div>
   );
 }

@@ -8,6 +8,14 @@ import {
   findCrossPlatformDuplicate,
   runAutoApplyForUser,
 } from '../services/autoApplyService.js';
+import { analyzeAtsKeywords } from '../services/atsAnalyzer.js';
+import { evaluateEligibility } from '../services/eligibilityEngine.js';
+import {
+  generateOutreachDraft,
+  generateTailoredPitch,
+  type PitchTone,
+} from '../services/pitchService.js';
+import { listQaVaultEntries, mapQaAnswersForPayload } from '../services/qaVaultService.js';
 import type {
   Application,
   ApplicationLog,
@@ -15,6 +23,7 @@ import type {
   JobListing,
   JobSource,
   PlatformSlug,
+  UserProfile,
 } from '../types/domain.js';
 
 const router = Router();
@@ -219,8 +228,24 @@ router.get('/:id', requireAuth, async (req, res) => {
       [row.id, userId]
     );
 
+    const profileRes = await db.query<UserProfile>(
+      `SELECT * FROM public.user_profiles WHERE user_id = $1`,
+      [userId]
+    );
+    const profile = profileRes.rows[0];
+    const atsAnalysis = profile
+      ? analyzeAtsKeywords(
+          {
+            title: row.title,
+            description_snippet: row.description_snippet,
+            required_skills: row.required_skills,
+          },
+          profile
+        )
+      : undefined;
+
     res.json({
-      application: mapJoinedAppForClient(row),
+      application: { ...mapJoinedAppForClient(row), atsAnalysis },
       logs: logsRes.rows,
       emails: emailsRes.rows,
     });
@@ -449,25 +474,112 @@ router.patch('/:id/status', requireAuth, async (req, res) => {
   }
 });
 
+router.patch('/:id/drafts', requireAuth, async (req, res) => {
+  try {
+    const schema = z.object({
+      tailored_pitch: z.string().max(3000).optional(),
+      outreach_draft: z.string().max(4000).optional(),
+      regeneratePitchTone: z.enum(['concise', 'technical', 'direct']).optional(),
+      regenerateOutreach: z.boolean().optional(),
+    });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Invalid draft payload' });
+      return;
+    }
+
+    const userId = req.user!.id;
+    const appRes = await db.query<JoinedAppRow>(
+      `SELECT a.*,
+              j.primary_platform, j.sources, j.company_name, j.company_domain, j.company_logo_color,
+              j.company_logo, j.title, j.opportunity_type, j.work_mode, j.locations, j.compensation,
+              j.min_cgpa, j.no_active_backlogs_required, j.eligible_batches,
+              j.required_skills, j.verified_apply_url, j.description_snippet, j.posted_at, j.expires_at
+       FROM public.applications a
+       JOIN public.job_listings j ON j.id = a.job_id
+       WHERE a.id = $1 AND a.user_id = $2`,
+      [req.params.id, userId]
+    );
+    const row = appRes.rows[0];
+    if (!row) {
+      res.status(404).json({ error: 'Application not found' });
+      return;
+    }
+
+    const profileRes = await db.query<UserProfile>(
+      `SELECT * FROM public.user_profiles WHERE user_id = $1`,
+      [userId]
+    );
+    const profile = profileRes.rows[0];
+    const jobStub = {
+      ...row,
+      company_name: row.company_name,
+      title: row.title,
+    } as unknown as JobListing;
+
+    let nextPitch = parsed.data.tailored_pitch ?? row.tailored_pitch;
+    let nextOutreach = parsed.data.outreach_draft ?? row.outreach_draft;
+
+    if (profile && parsed.data.regeneratePitchTone) {
+      const eligibility = evaluateEligibility(jobStub, profile);
+      nextPitch = await generateTailoredPitch(
+        req.user!,
+        profile,
+        jobStub,
+        eligibility,
+        parsed.data.regeneratePitchTone as PitchTone
+      );
+    }
+
+    if (profile && parsed.data.regenerateOutreach) {
+      const eligibility = evaluateEligibility(jobStub, profile);
+      nextOutreach = await generateOutreachDraft(req.user!, profile, jobStub, eligibility);
+    }
+
+    const { rows } = await db.query<Application>(
+      `UPDATE public.applications
+       SET tailored_pitch = $1,
+           outreach_draft = $2
+       WHERE id = $3 AND user_id = $4
+       RETURNING *`,
+      [nextPitch, nextOutreach, row.id, userId]
+    );
+
+    res.json({ application: rows[0] });
+  } catch (err) {
+    console.error('Update drafts error:', err);
+    res.status(500).json({ error: 'Failed to update pitch/outreach draft' });
+  }
+});
+
 router.get('/preview-payload/:jobId', requireAuth, async (req, res) => {
   try {
-    const profileRes = await db.query(`SELECT * FROM public.user_profiles WHERE user_id = $1`, [
-      req.user!.id,
-    ]);
-    const jobRes = await db.query<JobListing>(`SELECT * FROM public.job_listings WHERE id = $1`, [
-      req.params.jobId,
+    const [profileRes, jobRes, qaEntries] = await Promise.all([
+      db.query<UserProfile>(`SELECT * FROM public.user_profiles WHERE user_id = $1`, [
+        req.user!.id,
+      ]),
+      db.query<JobListing>(`SELECT * FROM public.job_listings WHERE id = $1`, [req.params.jobId]),
+      listQaVaultEntries(req.user!.id),
     ]);
     if (!profileRes.rows[0] || !jobRes.rows[0]) {
       res.status(404).json({ error: 'Profile or job not found' });
       return;
     }
+    const profile = profileRes.rows[0];
+    const job = jobRes.rows[0];
+    const eligibility = evaluateEligibility(job, profile);
+    const [pitch, outreachDraft] = await Promise.all([
+      generateTailoredPitch(req.user!, profile, job, eligibility),
+      generateOutreachDraft(req.user!, profile, job, eligibility),
+    ]);
     const payload = buildStandardApplicationPayload(
       req.user!,
-      profileRes.rows[0] as never,
-      jobRes.rows[0],
-      ''
+      profile,
+      job,
+      pitch,
+      mapQaAnswersForPayload(qaEntries)
     );
-    res.json({ payload });
+    res.json({ payload, pitch, outreachDraft });
   } catch {
     res.status(500).json({ error: 'Failed to generate payload preview' });
   }

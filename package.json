@@ -1,8 +1,8 @@
 {
-  "name": "applypulse",
+  "name": "rolesync",
   "version": "1.0.0",
   "private": true,
-  "description": "ApplyPulse - Multi-Platform Job & Internship Aggregator, Auto-Apply & Filtered Gmail Tracker",
+  "description": "RoleSync - Multi-Platform Job Aggregator, Auto-Apply Engine & Career Gmail Tracker",
   "scripts": {
     "install:all": "npm install && npm --prefix server install && npm --prefix client install",
     "dev": "concurrently -n API,WEB -c indigo,emerald \"npm --prefix server run dev\" \"npm --prefix client run dev\"",

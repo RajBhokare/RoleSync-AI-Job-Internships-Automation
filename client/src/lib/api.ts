@@ -1,15 +1,18 @@
-const TOKEN_STORAGE_KEY = 'applypulse_jwt';
+const TOKEN_STORAGE_KEY = 'rolesync_jwt';
+const LEGACY_TOKEN_STORAGE_KEY = 'applypulse_jwt';
 
 export function getAuthToken(): string | null {
-  return localStorage.getItem(TOKEN_STORAGE_KEY);
+  return localStorage.getItem(TOKEN_STORAGE_KEY) || localStorage.getItem(LEGACY_TOKEN_STORAGE_KEY);
 }
 
 export function setAuthToken(token: string): void {
   localStorage.setItem(TOKEN_STORAGE_KEY, token);
+  localStorage.removeItem(LEGACY_TOKEN_STORAGE_KEY);
 }
 
 export function clearAuthToken(): void {
   localStorage.removeItem(TOKEN_STORAGE_KEY);
+  localStorage.removeItem(LEGACY_TOKEN_STORAGE_KEY);
 }
 
 export async function apiFetch<T>(
@@ -35,8 +38,11 @@ export async function apiFetch<T>(
   }
 
   if (!res.ok) {
-    const errMsg =
-      (json as { error?: string })?.error || `HTTP ${res.status} error`;
+    const fallbackMsg =
+      res.status >= 500 && !text
+        ? `Backend API unavailable (HTTP ${res.status}). Ensure the RoleSync API server is running on port 4000.`
+        : `HTTP ${res.status} error`;
+    const errMsg = (json as { error?: string })?.error || fallbackMsg;
     throw new Error(errMsg);
   }
   return json as T;

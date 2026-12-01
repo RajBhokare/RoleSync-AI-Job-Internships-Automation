@@ -5,10 +5,7 @@ import {
   ArrowRight,
   Check,
   FileText,
-  GraduationCap,
   Plus,
-  Sparkles,
-  Sliders,
   UploadCloud,
   X,
 } from 'lucide-react';
@@ -20,6 +17,7 @@ import type {
   UserProfile,
   WorkMode,
 } from '../types';
+import { BrandLogo } from './ui/BrandLogo';
 
 interface OnboardingWizardProps {
   user: User;
@@ -223,32 +221,33 @@ export function OnboardingWizard({ user, profile, onCompleted }: OnboardingWizar
   };
 
   return (
-    <div className="min-h-screen bg-[#080C14] relative overflow-y-auto py-10 px-4 sm:px-6">
-      <div className="pointer-events-none fixed inset-0">
-        <div className="absolute top-0 left-1/4 w-96 h-96 bg-indigo-600/15 blur-[130px] rounded-full" />
-        <div className="absolute bottom-0 right-1/4 w-96 h-96 bg-emerald-500/10 blur-[130px] rounded-full" />
-      </div>
-
-      <div className="relative z-10 max-w-3xl mx-auto">
-        <div className="text-center mb-8">
-          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-indigo-500/15 border border-indigo-500/30 text-indigo-300 text-xs font-semibold mb-3">
-            <Sparkles className="w-3.5 h-3.5" />
-            Smart Onboarding Wizard
+    <div className="min-h-screen bg-[#FAFAFA] dark:bg-[#09090B] py-10 px-4 sm:px-6">
+      <div className="max-w-3xl mx-auto space-y-6">
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-2.5">
+            <BrandLogo className="w-6 h-6" />
+            <span className="text-sm font-semibold tracking-tight text-zinc-900 dark:text-zinc-100">
+              RoleSync Setup
+            </span>
           </div>
-          <h1 className="text-2xl sm:text-3xl font-bold text-white">
-            Configure Your Eligibility &amp; Auto-Apply Engine
+          <span className="text-xs font-mono text-zinc-500">Step {step} of 3</span>
+        </div>
+
+        <div>
+          <h1 className="text-2xl font-semibold tracking-tight text-zinc-900 dark:text-zinc-100">
+            Configure Eligibility &amp; Automation
           </h1>
-          <p className="text-sm text-slate-400 mt-1.5">
-            Upload your resume to auto-extract skills, confirm academic cutoffs, and choose your automation rules.
+          <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-1">
+            Upload your resume to auto-fill academic details, verify skills, and set automation rules.
           </p>
         </div>
 
         {/* Stepper */}
-        <div className="grid grid-cols-3 gap-3 mb-6">
+        <div className="surface-card rounded-xl p-1.5 grid grid-cols-3 gap-1.5">
           {[
-            { num: 1, title: 'Resume Parser', icon: FileText },
-            { num: 2, title: 'Academic & Skills', icon: GraduationCap },
-            { num: 3, title: 'Preferences & Rules', icon: Sliders },
+            { num: 1, title: 'Resume Import' },
+            { num: 2, title: 'Academics & Skills' },
+            { num: 3, title: 'Preferences' },
           ].map((item) => {
             const active = step === item.num;
             const done = step > item.num;
@@ -257,54 +256,44 @@ export function OnboardingWizard({ user, profile, onCompleted }: OnboardingWizar
                 key={item.num}
                 type="button"
                 onClick={() => setStep(item.num as 1 | 2 | 3)}
-                className={`glass-card rounded-2xl p-3.5 flex items-center gap-3 text-left transition ${
+                className={`py-2 px-3 rounded-lg text-xs font-medium flex items-center justify-center gap-2 transition-colors ${
                   active
-                    ? 'border-indigo-400/50 bg-indigo-500/10'
+                    ? 'bg-zinc-100 dark:bg-[#16161B] text-zinc-900 dark:text-zinc-100 border border-zinc-200 dark:border-white/[0.08]'
                     : done
-                      ? 'border-emerald-500/30 bg-emerald-500/5'
-                      : 'opacity-70 hover:opacity-100'
+                      ? 'text-emerald-600 dark:text-emerald-400'
+                      : 'text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-200'
                 }`}
               >
-                <div
-                  className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 text-xs font-bold ${
-                    done
-                      ? 'bg-emerald-500/20 text-emerald-300'
-                      : active
-                        ? 'bg-indigo-500 text-white'
-                        : 'bg-slate-800 text-slate-400'
-                  }`}
-                >
-                  {done ? <Check className="w-4 h-4" /> : item.num}
-                </div>
-                <div className="min-w-0">
-                  <div className="text-[11px] text-slate-400">Step {item.num}</div>
-                  <div className="text-xs sm:text-sm font-semibold text-white truncate">
-                    {item.title}
-                  </div>
-                </div>
+                <span className="font-mono text-[11px]">
+                  {done ? <Check className="w-3.5 h-3.5" /> : `0${item.num}`}
+                </span>
+                <span>{item.title}</span>
               </button>
             );
           })}
         </div>
 
         {error && (
-          <div className="mb-4 px-4 py-3 rounded-xl bg-rose-500/15 border border-rose-500/30 text-rose-200 text-xs">
+          <div className="px-3.5 py-2.5 rounded-lg bg-rose-500/10 border border-rose-500/25 text-rose-600 dark:text-rose-400 text-xs">
             {error}
           </div>
         )}
 
         <motion.div
           key={step}
-          initial={{ opacity: 0, y: 10 }}
+          initial={{ opacity: 0, y: 6 }}
           animate={{ opacity: 1, y: 0 }}
-          className="glass-card rounded-3xl p-6 sm:p-8"
+          transition={{ duration: 0.16, ease: 'easeOut' }}
+          className="surface-card rounded-xl p-6 space-y-5"
         >
           {step === 1 && (
-            <div className="space-y-6">
+            <div className="space-y-5">
               <div>
-                <h2 className="text-lg font-bold text-white">Upload Resume (PDF / DOCX)</h2>
-                <p className="text-xs text-slate-400 mt-1">
-                  ApplyPulse extracts your degree, CGPA, verified skills, projects, and profile links into editable fields.
+                <h2 className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+                  Upload Resume (PDF / DOCX)
+                </h2>
+                <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
+                  RoleSync extracts your degree, CGPA, skills, and links into editable fields.
                 </p>
               </div>
 
@@ -321,10 +310,10 @@ export function OnboardingWizard({ user, profile, onCompleted }: OnboardingWizar
                   if (dropped) void handleResumeUpload(dropped);
                 }}
                 onClick={() => fileInputRef.current?.click()}
-                className={`cursor-pointer rounded-2xl border-2 border-dashed p-8 text-center transition ${
+                className={`cursor-pointer rounded-xl border border-dashed p-8 text-center transition-colors ${
                   dragActive
-                    ? 'border-indigo-400 bg-indigo-500/10'
-                    : 'border-white/15 bg-slate-950/40 hover:border-indigo-400/50 hover:bg-slate-950/60'
+                    ? 'border-zinc-400 dark:border-white/40 bg-zinc-100 dark:bg-white/[0.04]'
+                    : 'border-zinc-300 dark:border-white/[0.12] hover:border-zinc-400 dark:hover:border-white/25'
                 }`}
               >
                 <input
@@ -337,47 +326,44 @@ export function OnboardingWizard({ user, profile, onCompleted }: OnboardingWizar
                     if (selected) void handleResumeUpload(selected);
                   }}
                 />
-                <div className="w-12 h-12 rounded-2xl bg-indigo-500/15 border border-indigo-500/30 flex items-center justify-center mx-auto mb-3 text-indigo-300">
-                  <UploadCloud className="w-6 h-6" />
-                </div>
-                <div className="text-sm font-semibold text-white">
+                <UploadCloud className="w-7 h-7 text-zinc-400 mx-auto mb-2.5" />
+                <div className="text-xs font-medium text-zinc-900 dark:text-zinc-100">
                   {uploading
-                    ? 'Extracting skills, education & CGPA...'
-                    : 'Drag & drop your PDF/DOCX resume here, or click to browse'}
+                    ? 'Extracting profile fields...'
+                    : 'Drop PDF/DOCX resume here or click to browse'}
                 </div>
-                <div className="text-xs text-slate-400 mt-1">
-                  Max 5 MB • Stored securely per-tenant for automated applications
-                </div>
+                <div className="text-[11px] text-zinc-500 mt-1">Max 5 MB</div>
               </div>
 
-              <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <button
                   type="button"
                   disabled={uploading}
                   onClick={handleUseSampleResume}
-                  className="px-3.5 py-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-medium text-indigo-300 transition"
+                  className="px-3 py-1.5 rounded-lg btn-secondary text-xs inline-flex items-center gap-1.5"
                 >
-                  ✨ Test Parser with Sample CS Resume
+                  <FileText className="w-3.5 h-3.5" />
+                  Load Sample CS Resume
                 </button>
 
                 {resumeFileName && (
-                  <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-xs font-medium">
-                    <Check className="w-3.5 h-3.5" />
-                    Parsed: {resumeFileName} ({parserEngine || 'heuristic'})
-                  </div>
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-emerald-500/10 border border-emerald-500/20 text-emerald-600 dark:text-emerald-400 text-xs font-mono">
+                    <Check className="w-3 h-3" />
+                    {resumeFileName} ({parserEngine || 'heuristic'})
+                  </span>
                 )}
               </div>
 
               {skills.length > 0 && (
-                <div className="rounded-2xl bg-slate-950/60 border border-white/10 p-4">
-                  <div className="text-xs font-semibold text-slate-300 mb-2">
-                    Auto-Extracted Skills Preview ({skills.length})
+                <div className="pt-3 border-t border-zinc-200 dark:border-white/[0.08] space-y-2">
+                  <div className="text-xs font-medium text-zinc-700 dark:text-zinc-300">
+                    Extracted Skills ({skills.length})
                   </div>
                   <div className="flex flex-wrap gap-1.5">
                     {skills.map((s) => (
                       <span
                         key={s}
-                        className="px-2.5 py-1 rounded-full bg-indigo-500/15 border border-indigo-500/25 text-indigo-200 text-xs"
+                        className="px-2 py-0.5 rounded bg-zinc-100 dark:bg-white/[0.05] border border-zinc-200 dark:border-white/[0.08] text-xs text-zinc-700 dark:text-zinc-300"
                       >
                         {s}
                       </span>
@@ -390,39 +376,36 @@ export function OnboardingWizard({ user, profile, onCompleted }: OnboardingWizar
                 <button
                   type="button"
                   onClick={() => setStep(2)}
-                  className="px-5 py-2.5 rounded-xl bg-indigo-500 hover:bg-indigo-400 text-white text-sm font-semibold flex items-center gap-2 transition"
+                  className="px-4 py-2 rounded-lg btn-primary text-xs inline-flex items-center gap-1.5"
                 >
-                  Review Extracted Profile
-                  <ArrowRight className="w-4 h-4" />
+                  Continue
+                  <ArrowRight className="w-3.5 h-3.5" />
                 </button>
               </div>
             </div>
           )}
 
           {step === 2 && (
-            <div className="space-y-5">
-              <div>
-                <h2 className="text-lg font-bold text-white">Academic &amp; Eligibility Profile</h2>
-                <p className="text-xs text-slate-400 mt-1">
-                  Used in real-time to check CGPA cutoffs, graduation batch filters, and skill match scores.
-                </p>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div className="space-y-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                 <div>
-                  <label className="block text-xs text-slate-300 mb-1">Full Name</label>
+                  <label className="block text-xs font-medium text-zinc-700 dark:text-zinc-300 mb-1">
+                    Full Name
+                  </label>
                   <input
                     value={fullName}
                     onChange={(e) => setFullName(e.target.value)}
-                    className="w-full px-3.5 py-2 rounded-xl bg-slate-950/70 border border-white/10 text-sm text-white"
+                    className="w-full px-3 py-2 rounded-lg input-field text-xs"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs text-slate-300 mb-1">Degree</label>
+                  <label className="block text-xs font-medium text-zinc-700 dark:text-zinc-300 mb-1">
+                    Degree
+                  </label>
                   <select
                     value={degree}
                     onChange={(e) => setDegree(e.target.value)}
-                    className="w-full px-3.5 py-2 rounded-xl bg-slate-950/70 border border-white/10 text-sm text-white"
+                    className="w-full px-3 py-2 rounded-lg input-field text-xs"
                   >
                     {['B.Tech', 'B.E.', 'B.Sc', 'BCA', 'M.Tech', 'MCA', 'M.Sc', 'MBA'].map((d) => (
                       <option key={d} value={d}>
@@ -433,21 +416,25 @@ export function OnboardingWizard({ user, profile, onCompleted }: OnboardingWizar
                 </div>
 
                 <div>
-                  <label className="block text-xs text-slate-300 mb-1">Branch / Major</label>
+                  <label className="block text-xs font-medium text-zinc-700 dark:text-zinc-300 mb-1">
+                    Branch / Major
+                  </label>
                   <input
                     value={branch}
                     onChange={(e) => setBranch(e.target.value)}
-                    className="w-full px-3.5 py-2 rounded-xl bg-slate-950/70 border border-white/10 text-sm text-white"
+                    className="w-full px-3 py-2 rounded-lg input-field text-xs"
                   />
                 </div>
 
-                <div className="grid grid-cols-2 gap-3">
+                <div className="grid grid-cols-2 gap-2.5">
                   <div>
-                    <label className="block text-xs text-slate-300 mb-1">Current Year</label>
+                    <label className="block text-xs font-medium text-zinc-700 dark:text-zinc-300 mb-1">
+                      Current Year
+                    </label>
                     <select
                       value={currentYear}
                       onChange={(e) => setCurrentYear(e.target.value)}
-                      className="w-full px-3 py-2 rounded-xl bg-slate-950/70 border border-white/10 text-sm text-white"
+                      className="w-full px-3 py-2 rounded-lg input-field text-xs"
                     >
                       {['1st Year', '2nd Year', '3rd Year', '4th Year', 'Graduated'].map((y) => (
                         <option key={y} value={y}>
@@ -457,20 +444,24 @@ export function OnboardingWizard({ user, profile, onCompleted }: OnboardingWizar
                     </select>
                   </div>
                   <div>
-                    <label className="block text-xs text-slate-300 mb-1">Grad Year</label>
+                    <label className="block text-xs font-medium text-zinc-700 dark:text-zinc-300 mb-1">
+                      Grad Year
+                    </label>
                     <input
                       type="number"
                       min={2022}
                       max={2032}
                       value={graduationYear}
                       onChange={(e) => setGraduationYear(Number(e.target.value))}
-                      className="w-full px-3 py-2 rounded-xl bg-slate-950/70 border border-white/10 text-sm text-white tabular-nums"
+                      className="w-full px-3 py-2 rounded-lg input-field text-xs font-mono tabular-nums"
                     />
                   </div>
                 </div>
 
                 <div>
-                  <label className="block text-xs text-slate-300 mb-1">CGPA (out of 10.0)</label>
+                  <label className="block text-xs font-medium text-zinc-700 dark:text-zinc-300 mb-1">
+                    CGPA (out of 10.0)
+                  </label>
                   <input
                     type="number"
                     step="0.01"
@@ -478,27 +469,29 @@ export function OnboardingWizard({ user, profile, onCompleted }: OnboardingWizar
                     max={10}
                     value={cgpa}
                     onChange={(e) => setCgpa(Number(e.target.value))}
-                    className="w-full px-3.5 py-2 rounded-xl bg-slate-950/70 border border-white/10 text-sm text-white tabular-nums"
+                    className="w-full px-3 py-2 rounded-lg input-field text-xs font-mono tabular-nums"
                   />
                 </div>
 
                 <div>
-                  <label className="block text-xs text-slate-300 mb-1">Active Backlogs</label>
+                  <label className="block text-xs font-medium text-zinc-700 dark:text-zinc-300 mb-1">
+                    Active Backlogs
+                  </label>
                   <div className="grid grid-cols-2 gap-2">
                     {[
-                      { label: 'No Backlogs', val: false },
-                      { label: 'Yes (Active)', val: true },
+                      { label: 'None', val: false },
+                      { label: 'Active', val: true },
                     ].map((opt) => (
                       <button
                         key={opt.label}
                         type="button"
                         onClick={() => setHasActiveBacklogs(opt.val)}
-                        className={`py-2 px-3 rounded-xl text-xs font-semibold border transition ${
+                        className={`py-2 px-3 rounded-lg text-xs font-medium border transition-colors ${
                           hasActiveBacklogs === opt.val
                             ? opt.val
-                              ? 'bg-rose-500/20 border-rose-500/40 text-rose-200'
-                              : 'bg-emerald-500/20 border-emerald-500/40 text-emerald-200'
-                            : 'bg-slate-950/60 border-white/10 text-slate-400'
+                              ? 'bg-rose-500/10 border-rose-500/30 text-rose-500'
+                              : 'bg-emerald-500/10 border-emerald-500/30 text-emerald-600 dark:text-emerald-400'
+                            : 'btn-secondary'
                         }`}
                       >
                         {opt.label}
@@ -508,9 +501,10 @@ export function OnboardingWizard({ user, profile, onCompleted }: OnboardingWizar
                 </div>
               </div>
 
-              {/* Verified Skills */}
               <div>
-                <label className="block text-xs text-slate-300 mb-1.5">Verified Technical Skills</label>
+                <label className="block text-xs font-medium text-zinc-700 dark:text-zinc-300 mb-1.5">
+                  Verified Skills
+                </label>
                 <div className="flex gap-2 mb-2">
                   <input
                     value={skillInput}
@@ -521,29 +515,29 @@ export function OnboardingWizard({ user, profile, onCompleted }: OnboardingWizar
                         addSkill(skillInput);
                       }
                     }}
-                    placeholder="Add a skill (e.g. Docker, Go, Prisma) and press Enter"
-                    className="flex-1 px-3.5 py-2 rounded-xl bg-slate-950/70 border border-white/10 text-sm text-white"
+                    placeholder="Add skill and press Enter..."
+                    className="flex-1 px-3 py-1.5 rounded-lg input-field text-xs"
                   />
                   <button
                     type="button"
                     onClick={() => addSkill(skillInput)}
-                    className="px-3.5 py-2 rounded-xl bg-indigo-500/20 border border-indigo-500/30 text-indigo-200 text-xs font-semibold flex items-center gap-1"
+                    className="px-3 py-1.5 rounded-lg btn-secondary text-xs inline-flex items-center gap-1"
                   >
                     <Plus className="w-3.5 h-3.5" /> Add
                   </button>
                 </div>
 
-                <div className="flex flex-wrap gap-1.5 mb-3">
+                <div className="flex flex-wrap gap-1.5 mb-2">
                   {skills.map((skill) => (
                     <span
                       key={skill}
-                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-indigo-500/15 border border-indigo-500/30 text-indigo-200 text-xs"
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-zinc-100 dark:bg-white/[0.06] border border-zinc-200 dark:border-white/[0.08] text-xs text-zinc-800 dark:text-zinc-200"
                     >
                       {skill}
                       <button
                         type="button"
                         onClick={() => setSkills(skills.filter((s) => s !== skill))}
-                        className="hover:text-white"
+                        className="text-zinc-400 hover:text-zinc-600 dark:hover:text-zinc-100"
                       >
                         <X className="w-3 h-3" />
                       </button>
@@ -555,13 +549,13 @@ export function OnboardingWizard({ user, profile, onCompleted }: OnboardingWizar
                   {SUGGESTED_SKILLS.filter(
                     (s) => !skills.some((u) => u.toLowerCase() === s.toLowerCase())
                   )
-                    .slice(0, 10)
+                    .slice(0, 8)
                     .map((s) => (
                       <button
                         key={s}
                         type="button"
                         onClick={() => addSkill(s)}
-                        className="px-2.5 py-1 rounded-full bg-white/5 hover:bg-white/10 border border-white/10 text-slate-400 hover:text-white text-[11px] transition"
+                        className="px-2 py-0.5 rounded border border-zinc-200 dark:border-white/[0.08] text-[11px] text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-200"
                       >
                         + {s}
                       </button>
@@ -569,78 +563,62 @@ export function OnboardingWizard({ user, profile, onCompleted }: OnboardingWizar
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <div>
-                  <label className="block text-xs text-slate-300 mb-1">GitHub URL</label>
-                  <input
-                    value={githubUrl}
-                    onChange={(e) => setGithubUrl(e.target.value)}
-                    placeholder="https://github.com/..."
-                    className="w-full px-3 py-2 rounded-xl bg-slate-950/70 border border-white/10 text-xs text-white"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs text-slate-300 mb-1">LinkedIn URL</label>
-                  <input
-                    value={linkedinUrl}
-                    onChange={(e) => setLinkedinUrl(e.target.value)}
-                    placeholder="https://linkedin.com/in/..."
-                    className="w-full px-3 py-2 rounded-xl bg-slate-950/70 border border-white/10 text-xs text-white"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs text-slate-300 mb-1">Portfolio URL</label>
-                  <input
-                    value={portfolioUrl}
-                    onChange={(e) => setPortfolioUrl(e.target.value)}
-                    placeholder="https://yourportfolio.dev"
-                    className="w-full px-3 py-2 rounded-xl bg-slate-950/70 border border-white/10 text-xs text-white"
-                  />
-                </div>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                <input
+                  value={githubUrl}
+                  onChange={(e) => setGithubUrl(e.target.value)}
+                  placeholder="GitHub URL"
+                  className="px-3 py-1.5 rounded-lg input-field text-xs"
+                />
+                <input
+                  value={linkedinUrl}
+                  onChange={(e) => setLinkedinUrl(e.target.value)}
+                  placeholder="LinkedIn URL"
+                  className="px-3 py-1.5 rounded-lg input-field text-xs"
+                />
+                <input
+                  value={portfolioUrl}
+                  onChange={(e) => setPortfolioUrl(e.target.value)}
+                  placeholder="Portfolio URL"
+                  className="px-3 py-1.5 rounded-lg input-field text-xs"
+                />
               </div>
 
               <div className="flex items-center justify-between pt-2">
                 <button
                   type="button"
                   onClick={() => setStep(1)}
-                  className="px-4 py-2 rounded-xl bg-white/5 hover:bg-white/10 text-slate-300 text-xs font-semibold flex items-center gap-1.5"
+                  className="px-3.5 py-2 rounded-lg btn-secondary text-xs inline-flex items-center gap-1.5"
                 >
                   <ArrowLeft className="w-3.5 h-3.5" /> Back
                 </button>
                 <button
                   type="button"
                   onClick={() => setStep(3)}
-                  className="px-5 py-2.5 rounded-xl bg-indigo-500 hover:bg-indigo-400 text-white text-sm font-semibold flex items-center gap-2"
+                  className="px-4 py-2 rounded-lg btn-primary text-xs inline-flex items-center gap-1.5"
                 >
-                  Preferences &amp; Automation
-                  <ArrowRight className="w-4 h-4" />
+                  Preferences
+                  <ArrowRight className="w-3.5 h-3.5" />
                 </button>
               </div>
             </div>
           )}
 
           {step === 3 && (
-            <div className="space-y-6">
-              <div>
-                <h2 className="text-lg font-bold text-white">Job Preferences &amp; Automation Mode</h2>
-                <p className="text-xs text-slate-400 mt-1">
-                  Control how ApplyPulse filters opportunities and whether high-match jobs auto-apply immediately.
-                </p>
-              </div>
-
+            <div className="space-y-5">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
-                  <label className="block text-xs text-slate-300 mb-1.5">Opportunity Type</label>
-                  <div className="grid grid-cols-3 gap-2">
+                  <label className="block text-xs font-medium text-zinc-700 dark:text-zinc-300 mb-1.5">
+                    Opportunity Type
+                  </label>
+                  <div className="grid grid-cols-3 gap-1.5">
                     {(['Internship', 'Full-Time', 'Both'] as const).map((t) => (
                       <button
                         key={t}
                         type="button"
                         onClick={() => setOpportunityType(t)}
-                        className={`py-2 rounded-xl text-xs font-semibold border transition ${
-                          opportunityType === t
-                            ? 'bg-indigo-500/20 border-indigo-400/50 text-indigo-200'
-                            : 'bg-slate-950/60 border-white/10 text-slate-400'
+                        className={`py-1.5 rounded-lg text-xs font-medium border transition-colors ${
+                          opportunityType === t ? 'btn-primary' : 'btn-secondary'
                         }`}
                       >
                         {t}
@@ -650,54 +628,51 @@ export function OnboardingWizard({ user, profile, onCompleted }: OnboardingWizar
                 </div>
 
                 <div>
-                  <label className="block text-xs text-slate-300 mb-1.5">Work Modes (Multi-Select)</label>
-                  <div className="grid grid-cols-3 gap-2">
-                    {(['Remote', 'Hybrid', 'On-Site'] as const).map((wm) => {
-                      const active = workModes.includes(wm);
-                      return (
-                        <button
-                          key={wm}
-                          type="button"
-                          onClick={() => toggleWorkMode(wm)}
-                          className={`py-2 rounded-xl text-xs font-semibold border transition ${
-                            active
-                              ? 'bg-emerald-500/20 border-emerald-500/40 text-emerald-200'
-                              : 'bg-slate-950/60 border-white/10 text-slate-400'
-                          }`}
-                        >
-                          {wm}
-                        </button>
-                      );
-                    })}
+                  <label className="block text-xs font-medium text-zinc-700 dark:text-zinc-300 mb-1.5">
+                    Work Modes
+                  </label>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {(['Remote', 'Hybrid', 'On-Site'] as const).map((wm) => (
+                      <button
+                        key={wm}
+                        type="button"
+                        onClick={() => toggleWorkMode(wm)}
+                        className={`py-1.5 rounded-lg text-xs font-medium border transition-colors ${
+                          workModes.includes(wm) ? 'btn-primary' : 'btn-secondary'
+                        }`}
+                      >
+                        {wm}
+                      </button>
+                    ))}
                   </div>
                 </div>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
-                  <label className="block text-xs text-slate-300 mb-1">Target Roles</label>
-                  <div className="flex gap-2 mb-2">
-                    <input
-                      value={roleInput}
-                      onChange={(e) => setRoleInput(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter') {
-                          e.preventDefault();
-                          if (roleInput.trim()) {
-                            setTargetRoles([...targetRoles, roleInput.trim()]);
-                            setRoleInput('');
-                          }
+                  <label className="block text-xs font-medium text-zinc-700 dark:text-zinc-300 mb-1">
+                    Target Roles
+                  </label>
+                  <input
+                    value={roleInput}
+                    onChange={(e) => setRoleInput(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        if (roleInput.trim()) {
+                          setTargetRoles([...targetRoles, roleInput.trim()]);
+                          setRoleInput('');
                         }
-                      }}
-                      placeholder="Add role & press Enter"
-                      className="flex-1 px-3 py-1.5 rounded-xl bg-slate-950/70 border border-white/10 text-xs text-white"
-                    />
-                  </div>
-                  <div className="flex flex-wrap gap-1.5">
+                      }
+                    }}
+                    placeholder="Add role & press Enter"
+                    className="w-full px-3 py-1.5 rounded-lg input-field text-xs mb-2"
+                  />
+                  <div className="flex flex-wrap gap-1">
                     {targetRoles.map((r) => (
                       <span
                         key={r}
-                        className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-white/5 border border-white/10 text-xs text-slate-200"
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-zinc-100 dark:bg-white/[0.06] text-xs"
                       >
                         {r}
                         <button
@@ -712,34 +687,36 @@ export function OnboardingWizard({ user, profile, onCompleted }: OnboardingWizar
                 </div>
 
                 <div>
-                  <label className="block text-xs text-slate-300 mb-1">Preferred Cities</label>
-                  <div className="flex gap-2 mb-2">
-                    <input
-                      value={cityInput}
-                      onChange={(e) => setCityInput(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter') {
-                          e.preventDefault();
-                          if (cityInput.trim()) {
-                            setPreferredCities([...preferredCities, cityInput.trim()]);
-                            setCityInput('');
-                          }
+                  <label className="block text-xs font-medium text-zinc-700 dark:text-zinc-300 mb-1">
+                    Preferred Cities
+                  </label>
+                  <input
+                    value={cityInput}
+                    onChange={(e) => setCityInput(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        if (cityInput.trim()) {
+                          setPreferredCities([...preferredCities, cityInput.trim()]);
+                          setCityInput('');
                         }
-                      }}
-                      placeholder="Add city & press Enter"
-                      className="flex-1 px-3 py-1.5 rounded-xl bg-slate-950/70 border border-white/10 text-xs text-white"
-                    />
-                  </div>
-                  <div className="flex flex-wrap gap-1.5">
+                      }
+                    }}
+                    placeholder="Add city & press Enter"
+                    className="w-full px-3 py-1.5 rounded-lg input-field text-xs mb-2"
+                  />
+                  <div className="flex flex-wrap gap-1">
                     {preferredCities.map((c) => (
                       <span
                         key={c}
-                        className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-white/5 border border-white/10 text-xs text-slate-200"
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-zinc-100 dark:bg-white/[0.06] text-xs"
                       >
                         {c}
                         <button
                           type="button"
-                          onClick={() => setPreferredCities(preferredCities.filter((x) => x !== c))}
+                          onClick={() =>
+                            setPreferredCities(preferredCities.filter((x) => x !== c))
+                          }
                         >
                           <X className="w-3 h-3" />
                         </button>
@@ -749,21 +726,21 @@ export function OnboardingWizard({ user, profile, onCompleted }: OnboardingWizar
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                 <div>
-                  <label className="block text-xs text-slate-300 mb-1">
-                    Min Monthly Stipend (₹ / mo)
+                  <label className="block text-xs font-medium text-zinc-700 dark:text-zinc-300 mb-1">
+                    Min Stipend (₹ / month)
                   </label>
                   <input
                     type="number"
                     step={5000}
                     value={minStipend}
                     onChange={(e) => setMinStipend(Number(e.target.value))}
-                    className="w-full px-3.5 py-2 rounded-xl bg-slate-950/70 border border-white/10 text-sm text-white tabular-nums"
+                    className="w-full px-3 py-1.5 rounded-lg input-field text-xs font-mono tabular-nums"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs text-slate-300 mb-1">
+                  <label className="block text-xs font-medium text-zinc-700 dark:text-zinc-300 mb-1">
                     Min Full-Time CTC (₹ / yr)
                   </label>
                   <input
@@ -771,52 +748,57 @@ export function OnboardingWizard({ user, profile, onCompleted }: OnboardingWizar
                     step={100000}
                     value={minCtc}
                     onChange={(e) => setMinCtc(Number(e.target.value))}
-                    className="w-full px-3.5 py-2 rounded-xl bg-slate-950/70 border border-white/10 text-sm text-white tabular-nums"
+                    className="w-full px-3 py-1.5 rounded-lg input-field text-xs font-mono tabular-nums"
                   />
                 </div>
               </div>
 
-              {/* Automation Mode */}
-              <div className="rounded-2xl bg-slate-950/60 border border-white/10 p-4 space-y-3">
-                <div className="text-xs font-semibold text-white">Automation Mode</div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="pt-3 border-t border-zinc-200 dark:border-white/[0.08] space-y-3">
+                <div className="text-xs font-medium text-zinc-700 dark:text-zinc-300">
+                  Automation Mode
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                   <button
                     type="button"
                     onClick={() => setAutomationMode('auto_apply')}
-                    className={`p-3.5 rounded-xl border text-left transition ${
+                    className={`p-3 rounded-lg border text-left transition-colors ${
                       automationMode === 'auto_apply'
-                        ? 'bg-indigo-500/15 border-indigo-400/50'
-                        : 'bg-slate-900/50 border-white/10'
+                        ? 'bg-zinc-100 dark:bg-white/[0.06] border-zinc-400 dark:border-white/30'
+                        : 'border-zinc-200 dark:border-white/[0.08]'
                     }`}
                   >
-                    <div className="text-xs font-bold text-white">
+                    <div className="text-xs font-semibold text-zinc-900 dark:text-zinc-100">
                       Auto-Apply (≥{threshold}% Match)
                     </div>
-                    <div className="text-[11px] text-slate-400 mt-1">
-                      Automatically generates a tailored 3-sentence pitch and applies to high-match eligible jobs.
+                    <div className="text-[11px] text-zinc-500 mt-0.5">
+                      Automatically drafts pitches and submits eligible high-match jobs.
                     </div>
                   </button>
                   <button
                     type="button"
                     onClick={() => setAutomationMode('queue_approval')}
-                    className={`p-3.5 rounded-xl border text-left transition ${
+                    className={`p-3 rounded-lg border text-left transition-colors ${
                       automationMode === 'queue_approval'
-                        ? 'bg-indigo-500/15 border-indigo-400/50'
-                        : 'bg-slate-900/50 border-white/10'
+                        ? 'bg-zinc-100 dark:bg-white/[0.06] border-zinc-400 dark:border-white/30'
+                        : 'border-zinc-200 dark:border-white/[0.08]'
                     }`}
                   >
-                    <div className="text-xs font-bold text-white">Queue for 1-Click Approval</div>
-                    <div className="text-[11px] text-slate-400 mt-1">
-                      Stages every eligible job with a drafted pitch for your 1-click sign-off before submitting.
+                    <div className="text-xs font-semibold text-zinc-900 dark:text-zinc-100">
+                      Manual Approval Queue
+                    </div>
+                    <div className="text-[11px] text-zinc-500 mt-0.5">
+                      Stages every eligible job for your review and 1-click sign-off.
                     </div>
                   </button>
                 </div>
 
                 {automationMode === 'auto_apply' && (
-                  <div className="pt-1">
-                    <div className="flex justify-between text-xs text-slate-300 mb-1">
-                      <span>Minimum Auto-Apply Match Threshold</span>
-                      <span className="font-mono font-bold text-indigo-300">{threshold}%</span>
+                  <div>
+                    <div className="flex justify-between text-xs text-zinc-500 mb-1">
+                      <span>Match Threshold</span>
+                      <span className="font-mono font-semibold text-zinc-900 dark:text-zinc-100">
+                        {threshold}%
+                      </span>
                     </div>
                     <input
                       type="range"
@@ -825,7 +807,7 @@ export function OnboardingWizard({ user, profile, onCompleted }: OnboardingWizar
                       step={5}
                       value={threshold}
                       onChange={(e) => setThreshold(Number(e.target.value))}
-                      className="w-full accent-indigo-500"
+                      className="w-full accent-zinc-900 dark:accent-zinc-100"
                     />
                   </div>
                 )}
@@ -835,7 +817,7 @@ export function OnboardingWizard({ user, profile, onCompleted }: OnboardingWizar
                 <button
                   type="button"
                   onClick={() => setStep(2)}
-                  className="px-4 py-2 rounded-xl bg-white/5 hover:bg-white/10 text-slate-300 text-xs font-semibold flex items-center gap-1.5"
+                  className="px-3.5 py-2 rounded-lg btn-secondary text-xs inline-flex items-center gap-1.5"
                 >
                   <ArrowLeft className="w-3.5 h-3.5" /> Back
                 </button>
@@ -843,10 +825,10 @@ export function OnboardingWizard({ user, profile, onCompleted }: OnboardingWizar
                   type="button"
                   disabled={saving}
                   onClick={handleComplete}
-                  className="px-6 py-2.5 rounded-xl bg-gradient-to-r from-indigo-500 to-emerald-500 hover:from-indigo-400 hover:to-emerald-400 text-white text-sm font-semibold shadow-lg shadow-indigo-500/20 flex items-center gap-2 disabled:opacity-60"
+                  className="px-4 py-2 rounded-lg btn-primary text-xs inline-flex items-center gap-1.5"
                 >
-                  {saving ? 'Activating Workspace...' : 'Save & Launch ApplyPulse'}
-                  <Sparkles className="w-4 h-4" />
+                  {saving ? 'Activating...' : 'Save & Launch RoleSync'}
+                  <Check className="w-3.5 h-3.5" />
                 </button>
               </div>
             </div>

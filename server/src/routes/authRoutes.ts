@@ -83,7 +83,7 @@ router.post('/login', async (req, res) => {
 });
 
 router.get('/google', (_req, res) => {
-  const url = buildGoogleSignInUrl('applypulse_auth');
+  const url = buildGoogleSignInUrl('rolesync_auth');
   if (!url) {
     res.json({
       configured: false,

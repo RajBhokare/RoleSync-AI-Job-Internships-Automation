@@ -23,6 +23,88 @@ export interface ClassifiedEmailOutput {
   detectedCompany: string;
   detectedRole: string;
   targetAppStatus?: ApplicationStatus;
+  extractedDeadline?: string | null;
+  deadlineLabel?: string | null;
+  actionLink?: string | null;
+}
+
+function extractActionLink(text: string): string | null {
+  const urls = text.match(/https:\/\/[^\s<>"')]+/gi) || [];
+  if (urls.length === 0) return null;
+  const preferred = urls.find((u) =>
+    /(hackerrank|codility|codesignal|hackerearth|unstop|hirevue|mettl|shl|calendly|meet\.google|zoom\.us|assessment|interview|test)/i.test(
+      u
+    )
+  );
+  const chosen = preferred ?? urls[0] ?? '';
+  return chosen ? chosen.replace(/[.,;!?]+$/, '') : null;
+}
+
+export function extractDeadlineMetadata(
+  email: RawEmailInput,
+  category?: EmailCategory
+): {
+  extractedDeadline: string | null;
+  deadlineLabel: string | null;
+  actionLink: string | null;
+} {
+  const fullText = `${email.subject}\n${email.snippet}\n${email.bodyText}`;
+  const actionLink = extractActionLink(fullText);
+  const baseMs = new Date(email.receivedAt || Date.now()).getTime() || Date.now();
+
+  const hoursMatch = fullText.match(/\bwithin\s+(\d{1,3})\s+hours?\b/i) ||
+    fullText.match(/\bin\s+(\d{1,3})\s+hours?\b/i);
+  if (hoursMatch?.[1]) {
+    const hrs = Math.min(336, Math.max(1, parseInt(hoursMatch[1], 10)));
+    const deadlineIso = new Date(baseMs + hrs * 3_600_000).toISOString();
+    const prefix = category === 'INTERVIEW_INVITE' ? 'Schedule Interview' : 'Complete OA';
+    return {
+      extractedDeadline: deadlineIso,
+      deadlineLabel: `${prefix} within ${hrs}h`,
+      actionLink,
+    };
+  }
+
+  const daysMatch = fullText.match(/\bwithin\s+(\d{1,2})\s+days?\b/i);
+  if (daysMatch?.[1]) {
+    const days = Math.min(14, Math.max(1, parseInt(daysMatch[1], 10)));
+    const deadlineIso = new Date(baseMs + days * 86_400_000).toISOString();
+    const prefix = category === 'INTERVIEW_INVITE' ? 'Interview Slot' : 'Assessment Due';
+    return {
+      extractedDeadline: deadlineIso,
+      deadlineLabel: `${prefix} within ${days}d`,
+      actionLink,
+    };
+  }
+
+  if (/\bbefore sunday\b|\bby sunday\b/i.test(fullText)) {
+    const d = new Date(baseMs);
+    const daysUntilSunday = (7 - d.getDay()) % 7 || 7;
+    const deadlineIso = new Date(baseMs + daysUntilSunday * 86_400_000).toISOString();
+    return {
+      extractedDeadline: deadlineIso,
+      deadlineLabel: category === 'INTERVIEW_INVITE' ? 'Interview scheduling due Sunday' : 'Assessment due Sunday',
+      actionLink,
+    };
+  }
+
+  if (category === 'OA_ASSESSMENT') {
+    return {
+      extractedDeadline: new Date(baseMs + 48 * 3_600_000).toISOString(),
+      deadlineLabel: 'Online Assessment window (~48h)',
+      actionLink,
+    };
+  }
+
+  if (category === 'INTERVIEW_INVITE') {
+    return {
+      extractedDeadline: new Date(baseMs + 36 * 3_600_000).toISOString(),
+      deadlineLabel: 'Book interview slot (~36h)',
+      actionLink,
+    };
+  }
+
+  return { extractedDeadline: null, deadlineLabel: null, actionLink };
 }
 
 const NOISE_SENDER_PATTERNS = [
@@ -133,13 +215,41 @@ function extractRoleFromEmail(subject: string, bodyText: string): string {
   return '';
 }
 
-async function classifyWithOpenAI(email: RawEmailInput): Promise<{
+async function classifyWithConfiguredLlm(email: RawEmailInput): Promise<{
   category: EmailClassificationResult;
   confidence: number;
   reason: string;
   detectedCompany?: string;
   detectedRole?: string;
 } | null> {
+  const systemInstruction =
+    'Classify an email strictly into ONE category: APPLICATION_RECEIPT, OA_ASSESSMENT, INTERVIEW_INVITE, OFFER_LETTER, REJECTION_NOTICE, or NON_CAREER_NOISE (newsletters, job alert digests, OTPs, promos, social notifications, personal). Return JSON: { category, confidence (0-1), reason, detectedCompany, detectedRole }.';
+  const emailPrompt = `From: ${email.senderName} <${email.senderEmail}>\nSubject: ${email.subject}\nBody: ${email.bodyText.slice(0, 1500)}`;
+
+  if (env.GEMINI_API_KEY) {
+    try {
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/${env.GEMINI_MODEL}:generateContent?key=${env.GEMINI_API_KEY}`;
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          contents: [{ parts: [{ text: `${systemInstruction}\n\n${emailPrompt}` }] }],
+          generationConfig: { responseMimeType: 'application/json', temperature: 0 },
+        }),
+        signal: AbortSignal.timeout(7000),
+      });
+      if (res.ok) {
+        const data = (await res.json()) as {
+          candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+        };
+        const raw = data.candidates?.[0]?.content?.parts?.[0]?.text;
+        if (raw) return JSON.parse(raw);
+      }
+    } catch {
+      // fall through cleanly
+    }
+  }
+
   if (!env.OPENAI_API_KEY) return null;
   try {
     const res = await fetch('https://api.openai.com/v1/chat/completions', {
@@ -153,17 +263,11 @@ async function classifyWithOpenAI(email: RawEmailInput): Promise<{
         temperature: 0,
         response_format: { type: 'json_object' },
         messages: [
-          {
-            role: 'system',
-            content:
-              'Classify an email strictly into ONE category: APPLICATION_RECEIPT, OA_ASSESSMENT, INTERVIEW_INVITE, OFFER_LETTER, REJECTION_NOTICE, or NON_CAREER_NOISE (newsletters, job alert digests, OTPs, promos, social notifications, personal). Return JSON: { category, confidence (0-1), reason, detectedCompany, detectedRole }.',
-          },
-          {
-            role: 'user',
-            content: `From: ${email.senderName} <${email.senderEmail}>\nSubject: ${email.subject}\nBody: ${email.bodyText.slice(0, 1500)}`,
-          },
+          { role: 'system', content: systemInstruction },
+          { role: 'user', content: emailPrompt },
         ],
       }),
+      signal: AbortSignal.timeout(7000),
     });
     if (!res.ok) return null;
     const data = (await res.json()) as { choices?: Array<{ message?: { content?: string } }> };
@@ -227,8 +331,8 @@ export async function classifyCareerEmail(
     };
   }
 
-  // Stage 2A: Optional LLM classification
-  const llm = await classifyWithOpenAI(email);
+  // Stage 2A: Optional LLM classification (Gemini / OpenAI)
+  const llm = await classifyWithConfiguredLlm(email);
   if (llm && llm.category) {
     if (llm.category === 'NON_CAREER_NOISE') {
       return {
@@ -246,6 +350,7 @@ export async function classifyCareerEmail(
       extractCompanyFromEmail(email.senderName, email.senderEmail, email.subject, email.bodyText, knownCompanies);
     const detectedRole =
       llm.detectedRole || extractRoleFromEmail(email.subject, email.bodyText);
+    const deadlineMeta = extractDeadlineMetadata(email, category);
 
     return {
       isCareerEmail: true,
@@ -256,6 +361,7 @@ export async function classifyCareerEmail(
       detectedCompany,
       detectedRole,
       targetAppStatus: statusForCategory(category),
+      ...deadlineMeta,
     };
   }
 
@@ -274,6 +380,7 @@ export async function classifyCareerEmail(
       fullText
     )
   ) {
+    const deadlineMeta = extractDeadlineMetadata(email, 'OFFER_LETTER');
     return {
       isCareerEmail: true,
       classification: 'OFFER_LETTER',
@@ -283,6 +390,7 @@ export async function classifyCareerEmail(
       detectedCompany: company,
       detectedRole: role,
       targetAppStatus: 'Approved / Offer',
+      ...deadlineMeta,
     };
   }
 
@@ -300,6 +408,9 @@ export async function classifyCareerEmail(
       detectedCompany: company,
       detectedRole: role,
       targetAppStatus: 'Rejected',
+      extractedDeadline: null,
+      deadlineLabel: null,
+      actionLink: null,
     };
   }
 
@@ -308,6 +419,7 @@ export async function classifyCareerEmail(
       fullText
     )
   ) {
+    const deadlineMeta = extractDeadlineMetadata(email, 'INTERVIEW_INVITE');
     return {
       isCareerEmail: true,
       classification: 'INTERVIEW_INVITE',
@@ -317,6 +429,7 @@ export async function classifyCareerEmail(
       detectedCompany: company,
       detectedRole: role,
       targetAppStatus: 'Shortlisted / OA',
+      ...deadlineMeta,
     };
   }
 
@@ -325,6 +438,7 @@ export async function classifyCareerEmail(
       fullText
     )
   ) {
+    const deadlineMeta = extractDeadlineMetadata(email, 'OA_ASSESSMENT');
     return {
       isCareerEmail: true,
       classification: 'OA_ASSESSMENT',
@@ -334,6 +448,7 @@ export async function classifyCareerEmail(
       detectedCompany: company,
       detectedRole: role,
       targetAppStatus: 'Shortlisted / OA',
+      ...deadlineMeta,
     };
   }
 
@@ -342,6 +457,7 @@ export async function classifyCareerEmail(
       fullText
     )
   ) {
+    const deadlineMeta = extractDeadlineMetadata(email, 'APPLICATION_RECEIPT');
     return {
       isCareerEmail: true,
       classification: 'APPLICATION_RECEIPT',
@@ -351,6 +467,9 @@ export async function classifyCareerEmail(
       detectedCompany: company,
       detectedRole: role,
       targetAppStatus: 'Submitted',
+      extractedDeadline: null,
+      deadlineLabel: null,
+      actionLink: deadlineMeta.actionLink,
     };
   }
 

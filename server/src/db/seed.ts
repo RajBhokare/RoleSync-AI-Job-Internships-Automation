@@ -3,9 +3,10 @@ import { createUserWithProfile } from '../services/authService.js';
 import { runAutoApplyForUser } from '../services/autoApplyService.js';
 import { syncUserGmail } from '../services/gmailSyncService.js';
 import { jobIngestionOrchestrator } from '../services/ingestion/jobIngestionOrchestrator.js';
+import { ensureDefaultQaVaultForUser } from '../services/qaVaultService.js';
 import type { User } from '../types/domain.js';
 
-export const DEMO_USER_EMAIL = 'aarav.sharma@applypulse.dev';
+export const DEMO_USER_EMAIL = 'aarav.sharma@rolesync.dev';
 
 export async function ensureDemoUserSeeded(): Promise<User> {
   await jobIngestionOrchestrator.ensureInitialListings();
@@ -46,6 +47,7 @@ export async function ensureDemoUserSeeded(): Promise<User> {
       linkedin_url = 'https://linkedin.com/in/aaravsharma-cse',
       portfolio_url = 'https://aaravsharma.dev',
       resume_filename = 'Aarav_Sharma_SDE_Resume_2027.pdf',
+      resume_text = 'Aarav Sharma B.Tech Computer Science and Engineering 8.65 CGPA Class of 2027. Skills: React, TypeScript, JavaScript, Node.js, Express.js, PostgreSQL, Python, Tailwind CSS, REST APIs, SQL, Git, Docker. Experience: Full Stack Intern at FinStack Labs (PostgreSQL composite indexes, React memoization). Projects: PulseMetrics Telemetry Engine (Node.js, PostgreSQL, React, Docker), CodeCollab Realtime IDE (WebSockets, TypeScript, Tailwind CSS).',
       resume_version = 2,
       resume_updated_at = NOW(),
       opportunity_type = 'Both',
@@ -108,6 +110,8 @@ export async function ensureDemoUserSeeded(): Promise<User> {
       demoUser.id,
     ]
   );
+
+  await ensureDefaultQaVaultForUser(demoUser.id);
 
   // Run auto-apply & queueing on real verified listings currently in job_listings
   await runAutoApplyForUser(demoUser.id);

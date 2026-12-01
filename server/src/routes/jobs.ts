@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { db } from '../db/client.js';
 import { requireAuth } from '../middleware/auth.js';
 import { runAutoApplyForAllActiveUsers, runAutoApplyForUser } from '../services/autoApplyService.js';
+import { analyzeAtsKeywords } from '../services/atsAnalyzer.js';
 import { evaluateEligibility } from '../services/eligibilityEngine.js';
 import { jobIngestionOrchestrator } from '../services/ingestion/jobIngestionOrchestrator.js';
 import type { Application, JobListing, PlatformSlug, UserProfile } from '../types/domain.js';
@@ -132,9 +133,18 @@ async function handleLiveFeedQuery(req: Request, res: Response): Promise<void> {
           });
 
       const app = appByJobId.get(job.id);
+      const atsAnalysis = profile
+        ? analyzeAtsKeywords(job, profile)
+        : analyzeAtsKeywords(job, {
+            skills: [],
+            resume_text: null,
+            projects: [],
+            experience: [],
+          });
       return {
         ...job,
         eligibility,
+        atsAnalysis,
         applicationStatus: app?.status || null,
         applicationId: app?.id || null,
         applyMethod: app?.apply_method || null,
@@ -324,7 +334,10 @@ router.post('/webhook/:platform', async (req, res) => {
       return;
     }
 
-    const sig = req.header('x-applypulse-signature') || req.header('x-webhook-secret');
+    const sig =
+      req.header('x-rolesync-signature') ||
+      req.header('x-applypulse-signature') ||
+      req.header('x-webhook-secret');
     if (!verifyWebhookSignature(JSON.stringify(req.body || {}), sig)) {
       res.status(401).json({ error: 'Invalid webhook signature' });
       return;
