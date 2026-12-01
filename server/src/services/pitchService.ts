@@ -7,7 +7,10 @@ export async function generateTailoredPitch(
   job: JobListing,
   eligibility: EligibilityBreakdown
 ): Promise<string> {
-  const matched = eligibility.matchedSkills.slice(0, 4).join(', ') || profile.skills.slice(0, 3).join(', ') || 'full-stack engineering';
+  const matched =
+    eligibility.matchedSkills.slice(0, 4).join(', ') ||
+    profile.skills.slice(0, 3).join(', ') ||
+    'full-stack engineering';
   const projectHint = profile.projects?.[0]?.name
     ? `built ${profile.projects[0].name}`
     : profile.experience?.[0]?.title
@@ -15,9 +18,9 @@ export async function generateTailoredPitch(
       : 'shipped production web and backend systems';
 
   const fallbackPitch = [
-    `I am a ${profile.degree} (${profile.branch}) candidate graduating in ${profile.graduation_year} with a ${profile.cgpa} CGPA, applying for the ${job.role_title} position at ${job.company}.`,
-    `Having ${projectHint}, I bring hands-on proficiency in ${matched}, aligning directly with ${job.company}'s technical stack.`,
-    `I am eager to contribute immediately in a ${job.work_mode.toLowerCase()} setting and bring strong problem-solving ownership to your engineering team.`,
+    `I am a ${profile.degree} (${profile.branch}) candidate graduating in ${profile.graduation_year} with a ${profile.cgpa} CGPA, applying for the ${job.title} position at ${job.company_name}.`,
+    `Having ${projectHint}, I bring hands-on proficiency in ${matched}, aligning directly with ${job.company_name}'s technical stack.`,
+    `I am eager to contribute immediately in a ${job.work_mode} setting and bring strong problem-solving ownership to your engineering team.`,
   ].join(' ');
 
   if (env.OPENAI_API_KEY) {
@@ -39,7 +42,7 @@ export async function generateTailoredPitch(
             },
             {
               role: 'user',
-              content: `Candidate: ${user.full_name}, ${profile.degree} ${profile.branch} (${profile.graduation_year}), CGPA ${profile.cgpa}, Skills: ${matched}, Project/Exp: ${projectHint}. Role: ${job.role_title} at ${job.company} (${job.work_mode}).`,
+              content: `Candidate: ${user.full_name}, ${profile.degree} ${profile.branch} (${profile.graduation_year}), CGPA ${profile.cgpa}, Skills: ${matched}, Project/Exp: ${projectHint}. Role: ${job.title} at ${job.company_name} (${job.work_mode}).`,
             },
           ],
         }),

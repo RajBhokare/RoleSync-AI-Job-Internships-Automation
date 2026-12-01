@@ -42,13 +42,52 @@ class DatabaseManager implements DbExecutor {
       await this.pglite.waitReady;
     }
 
+    if (this.pglite || this.pgPool) {
+      // Automatically upgrade local job_listings table if missing RoleSync verified_apply_url column
+      const colCheck = await this.queryRawUnsafe<{ column_name: string }>(
+        `SELECT column_name FROM information_schema.columns
+         WHERE table_schema = 'public' AND table_name = 'job_listings'`
+      );
+      if (
+        colCheck.length > 0 &&
+        (!colCheck.some((c) => c.column_name === 'dedupe_hash') ||
+          !colCheck.some((c) => c.column_name === 'verified_apply_url'))
+      ) {
+        await this.execRaw(
+          `DROP TABLE IF EXISTS public.filtered_emails, public.application_logs, public.applications, public.job_listings CASCADE;`
+        );
+      }
+    }
+
     const schemaPath = path.join(WORKSPACE_ROOT, 'schema.sql');
     if (fs.existsSync(schemaPath)) {
       const schemaSql = fs.readFileSync(schemaPath, 'utf8');
       await this.execRaw(schemaSql);
     }
 
+    // Permanently purge any synthetic/mock/unverified listings on startup
+    await this.execRaw(
+      `DELETE FROM public.job_listings
+       WHERE is_mock = TRUE
+          OR verified_apply_url IS NULL
+          OR verified_apply_url NOT LIKE 'https://%'
+          OR verified_apply_url LIKE '%mock%'
+          OR verified_apply_url LIKE '%example.com%';`
+    );
+
     this.initialized = true;
+  }
+
+  private async queryRawUnsafe<T = Record<string, unknown>>(sql: string): Promise<T[]> {
+    if (this.pgPool) {
+      const res = await this.pgPool.query(sql);
+      return res.rows as T[];
+    }
+    if (this.pglite) {
+      const res = await this.pglite.query<T>(sql);
+      return res.rows;
+    }
+    return [];
   }
 
   getMode(): 'postgres' | 'pglite' {

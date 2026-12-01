@@ -20,9 +20,9 @@ import { AuthScreen } from './components/AuthScreen';
 import { AutoApplyQueueView } from './components/AutoApplyQueueView';
 import { CareerInboxView } from './components/CareerInboxView';
 import { KpiSummaryBar } from './components/KpiSummaryBar';
-import { LiveFeedView } from './components/LiveFeedView';
 import { OnboardingWizard } from './components/OnboardingWizard';
 import { SettingsProfileView } from './components/SettingsProfileView';
+import { LiveFeed } from './pages/LiveFeed';
 import { apiFetch, clearAuthToken, getAuthToken, setAuthToken } from './lib/api';
 import type {
   ApplicationKpis,
@@ -184,8 +184,8 @@ export default function App() {
             <Zap className="w-5 h-5 text-white" />
           </div>
           <div>
-            <div className="text-sm font-extrabold text-white tracking-tight">ApplyPulse</div>
-            <div className="text-[10px] text-slate-400">Multi-Platform Career AI</div>
+            <div className="text-sm font-extrabold text-white tracking-tight">RoleSync</div>
+            <div className="text-[10px] text-slate-400">Live Aggregator &amp; ApplyPulse</div>
           </div>
         </div>
 
@@ -364,7 +364,7 @@ export default function App() {
 
         {/* Active View */}
         {activeTab === 'feed' && (
-          <LiveFeedView
+          <LiveFeed
             onApplied={loadWorkspace}
             onOpenApplication={(id) => setSelectedApplicationId(id)}
             onToast={showToast}

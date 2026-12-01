@@ -2,13 +2,13 @@ import { db } from './client.js';
 import { createUserWithProfile } from '../services/authService.js';
 import { runAutoApplyForUser } from '../services/autoApplyService.js';
 import { syncUserGmail } from '../services/gmailSyncService.js';
-import { jobIngestionService } from '../services/jobIngestionService.js';
+import { jobIngestionOrchestrator } from '../services/ingestion/jobIngestionOrchestrator.js';
 import type { User } from '../types/domain.js';
 
 export const DEMO_USER_EMAIL = 'aarav.sharma@applypulse.dev';
 
 export async function ensureDemoUserSeeded(): Promise<User> {
-  await jobIngestionService.ensureInitialListings();
+  await jobIngestionOrchestrator.ensureInitialListings();
 
   const existing = await db.query<User>(
     `SELECT id, email, full_name, avatar_url, auth_provider, onboarding_completed, created_at, updated_at
@@ -92,7 +92,8 @@ export async function ensureDemoUserSeeded(): Promise<User> {
           title: 'Full Stack Intern',
           company: 'FinStack Labs',
           duration: 'May 2026 – Jul 2026',
-          highlights: 'Reduced dashboard query latency by 42% using PostgreSQL composite indexes and React memoization.',
+          highlights:
+            'Reduced dashboard query latency by 42% using PostgreSQL composite indexes and React memoization.',
         },
       ]),
       JSON.stringify([
@@ -108,40 +109,10 @@ export async function ensureDemoUserSeeded(): Promise<User> {
     ]
   );
 
-  // Trigger auto-apply & queueing on seeded listings
+  // Run auto-apply & queueing on real verified listings currently in job_listings
   await runAutoApplyForUser(demoUser.id);
 
-  // Ensure demo spans all 5 Kanban statuses cleanly (including CRED for rejection sync demo)
-  const credJob = await db.query<{ id: string; company_normalized: string; role_normalized: string }>(
-    `SELECT id, company_normalized, role_normalized FROM public.job_listings WHERE company = 'CRED' LIMIT 1`
-  );
-  if (credJob.rows[0]) {
-    await db.query(
-      `INSERT INTO public.applications (
-        user_id, job_id, company_normalized, role_normalized, status, apply_method,
-        match_score, is_eligible, tailored_pitch, resume_filename, resume_version, applied_at
-      ) VALUES (
-        $1, $2, $3, $4, 'Submitted', 'one_click',
-        78, TRUE, 'Applying for Backend Developer Intern at CRED with strong PostgreSQL and REST API experience.',
-        'Aarav_Sharma_SDE_Resume_2027.pdf', 2, NOW() - INTERVAL '3 days'
-      ) ON CONFLICT (user_id, job_id) DO NOTHING`,
-      [demoUser.id, credJob.rows[0].id, credJob.rows[0].company_normalized, credJob.rows[0].role_normalized]
-    );
-  }
-
-  // Ensure Atlassian is Submitted so receipt email links cleanly
-  const atlassianJob = await db.query<{ id: string; company_normalized: string; role_normalized: string }>(
-    `SELECT id, company_normalized, role_normalized FROM public.job_listings WHERE company = 'Atlassian' LIMIT 1`
-  );
-  if (atlassianJob.rows[0]) {
-    await db.query(
-      `UPDATE public.applications SET status = 'Submitted', applied_at = NOW() - INTERVAL '1 day'
-       WHERE user_id = $1 AND job_id = $2`,
-      [demoUser.id, atlassianJob.rows[0].id]
-    );
-  }
-
-  // Connect sandbox Gmail & perform initial filtered sync so Career Inbox & auto-synced statuses are populated
+  // Connect sandbox Gmail & perform initial filtered sync for Career Inbox demo
   await db.query(
     `INSERT INTO public.gmail_tokens (
       user_id, gmail_address, connection_mode, scope, is_connected

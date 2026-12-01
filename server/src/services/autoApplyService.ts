@@ -16,10 +16,11 @@ export function buildStandardApplicationPayload(
   tailoredPitch: string
 ): Record<string, unknown> {
   return {
-    targetPlatform: job.platform,
-    externalJobId: job.platform_job_id,
-    company: job.company,
-    roleTitle: job.role_title,
+    targetPlatform: job.primary_platform,
+    sources: job.sources,
+    externalJobId: job.sources?.[0]?.external_id || job.id,
+    company: job.company_name,
+    roleTitle: job.title,
     candidate: {
       fullName: user.full_name,
       email: user.email,
@@ -41,7 +42,7 @@ export function buildStandardApplicationPayload(
       storagePath: profile.resume_storage_path || null,
     },
     coverPitch: tailoredPitch,
-    submittedVia: 'ApplyPulse Automation Engine',
+    submittedVia: 'RoleSync Automation Engine',
   };
 }
 
@@ -83,14 +84,19 @@ export async function runAutoApplyForUser(
   const profile = profileRes.rows[0];
   if (!profile) return { autoAppliedCount: 0, queuedCount: 0, skippedDuplicates: 0 };
 
-  const jobsQuery = targetJobIds && targetJobIds.length > 0
-    ? await db.query<JobListing>(
-        `SELECT * FROM public.job_listings WHERE id = ANY($1::uuid[]) ORDER BY posted_at DESC`,
-        [targetJobIds]
-      )
-    : await db.query<JobListing>(
-        `SELECT * FROM public.job_listings ORDER BY posted_at DESC LIMIT 30`
-      );
+  const jobsQuery =
+    targetJobIds && targetJobIds.length > 0
+      ? await db.query<JobListing>(
+          `SELECT * FROM public.job_listings
+           WHERE id = ANY($1::uuid[]) AND is_active = TRUE AND expires_at > NOW()
+           ORDER BY posted_at DESC`,
+          [targetJobIds]
+        )
+      : await db.query<JobListing>(
+          `SELECT * FROM public.job_listings
+           WHERE is_active = TRUE AND expires_at > NOW()
+           ORDER BY posted_at DESC LIMIT 35`
+        );
 
   let autoAppliedCount = 0;
   let queuedCount = 0;
@@ -131,8 +137,8 @@ export async function runAutoApplyForUser(
           userId,
           duplicate.id,
           job.id,
-          `Skipped auto-apply for ${job.company} (${job.role_title}) on ${job.platform}: already active via another platform.`,
-          JSON.stringify({ platform: job.platform, existingStatus: duplicate.status }),
+          `Skipped auto-apply for ${job.company_name} (${job.title}) on ${job.primary_platform}: already active via another platform.`,
+          JSON.stringify({ platform: job.primary_platform, existingStatus: duplicate.status }),
         ]
       );
       continue;
@@ -177,8 +183,8 @@ export async function runAutoApplyForUser(
             userId,
             rows[0].id,
             job.id,
-            `Auto-applied to ${job.role_title} at ${job.company} (${job.platform}) with ${eligibility.matchScore}% match.`,
-            JSON.stringify({ matchScore: eligibility.matchScore, platform: job.platform }),
+            `Auto-applied to ${job.title} at ${job.company_name} (${job.primary_platform}) with ${eligibility.matchScore}% match.`,
+            JSON.stringify({ matchScore: eligibility.matchScore, platform: job.primary_platform }),
           ]
         );
       }
@@ -218,8 +224,8 @@ export async function runAutoApplyForUser(
             userId,
             rows[0].id,
             job.id,
-            `Queued ${job.role_title} at ${job.company} (${job.platform}) for 1-click review (${eligibility.matchScore}% match).`,
-            JSON.stringify({ matchScore: eligibility.matchScore, platform: job.platform }),
+            `Queued ${job.title} at ${job.company_name} (${job.primary_platform}) for 1-click review (${eligibility.matchScore}% match).`,
+            JSON.stringify({ matchScore: eligibility.matchScore, platform: job.primary_platform }),
           ]
         );
       }
@@ -242,7 +248,8 @@ export async function applyToJobOneClick(
   user: User,
   jobId: string,
   customPitch?: string,
-  forceApplyDuplicate = false
+  forceApplyDuplicate = false,
+  queueOnly = false
 ): Promise<{ application: Application; duplicateWarning?: string }> {
   const profileRes = await db.query<UserProfile>(
     `SELECT * FROM public.user_profiles WHERE user_id = $1`,
@@ -251,13 +258,14 @@ export async function applyToJobOneClick(
   const profile = profileRes.rows[0];
   if (!profile) throw new Error('User profile not found');
 
-  const jobRes = await db.query<JobListing>(`SELECT * FROM public.job_listings WHERE id = $1`, [
-    jobId,
-  ]);
+  const jobRes = await db.query<JobListing>(
+    `SELECT * FROM public.job_listings WHERE id = $1 AND is_active = TRUE AND expires_at > NOW()`,
+    [jobId]
+  );
   const job = jobRes.rows[0];
-  if (!job) throw new Error('Job listing not found');
+  if (!job) throw new Error('Job listing not found or expired');
 
-  if (!forceApplyDuplicate) {
+  if (!queueOnly && !forceApplyDuplicate) {
     const dup = await findCrossPlatformDuplicate(
       user.id,
       job.company_normalized,
@@ -266,7 +274,7 @@ export async function applyToJobOneClick(
     );
     if (dup) {
       const err = new Error(
-        `You already applied to ${job.company} (${job.role_title}) on another platform.`
+        `You already applied to ${job.company_name} (${job.title}) on another platform.`
       ) as Error & { statusCode?: number };
       err.statusCode = 409;
       throw err;
@@ -274,8 +282,10 @@ export async function applyToJobOneClick(
   }
 
   const eligibility = evaluateEligibility(job, profile);
-  const pitch = customPitch?.trim() || (await generateTailoredPitch(user, profile, job, eligibility));
+  const pitch =
+    customPitch?.trim() || (await generateTailoredPitch(user, profile, job, eligibility));
   const payload = buildStandardApplicationPayload(user, profile, job, pitch);
+  const targetStatus = queueOnly ? 'Discovered / Queued' : 'Submitted';
 
   const { rows } = await db.query<Application>(
     `INSERT INTO public.applications (
@@ -283,12 +293,12 @@ export async function applyToJobOneClick(
       match_score, is_eligible, eligibility_breakdown, tailored_pitch, application_payload,
       resume_filename, resume_version, applied_at, last_status_change_at
     ) VALUES (
-      $1, $2, $3, $4, 'Submitted', 'one_click',
-      $5, $6, $7::jsonb, $8, $9::jsonb,
-      $10, $11, NOW(), NOW()
+      $1, $2, $3, $4, $5, 'one_click',
+      $6, $7, $8::jsonb, $9, $10::jsonb,
+      $11, $12, ${queueOnly ? 'NULL' : 'NOW()'}, NOW()
     )
     ON CONFLICT (user_id, job_id) DO UPDATE SET
-      status = 'Submitted',
+      status = EXCLUDED.status,
       apply_method = 'one_click',
       match_score = EXCLUDED.match_score,
       is_eligible = EXCLUDED.is_eligible,
@@ -297,7 +307,7 @@ export async function applyToJobOneClick(
       application_payload = EXCLUDED.application_payload,
       resume_filename = EXCLUDED.resume_filename,
       resume_version = EXCLUDED.resume_version,
-      applied_at = COALESCE(public.applications.applied_at, NOW()),
+      applied_at = CASE WHEN EXCLUDED.status = 'Submitted' THEN COALESCE(public.applications.applied_at, NOW()) ELSE public.applications.applied_at END,
       last_status_change_at = NOW()
     RETURNING *`,
     [
@@ -305,6 +315,7 @@ export async function applyToJobOneClick(
       job.id,
       job.company_normalized,
       job.role_normalized,
+      targetStatus,
       eligibility.matchScore,
       eligibility.isEligible,
       JSON.stringify(eligibility),
@@ -318,13 +329,16 @@ export async function applyToJobOneClick(
   const application = rows[0];
   await db.query(
     `INSERT INTO public.application_logs (user_id, application_id, job_id, event_type, message, metadata)
-     VALUES ($1, $2, $3, 'manual_applied', $4, $5::jsonb)`,
+     VALUES ($1, $2, $3, $4, $5, $6::jsonb)`,
     [
       user.id,
       application.id,
       job.id,
-      `1-Click Applied to ${job.role_title} at ${job.company} (${job.platform}).`,
-      JSON.stringify({ matchScore: eligibility.matchScore, platform: job.platform }),
+      queueOnly ? 'queued' : 'manual_applied',
+      queueOnly
+        ? `Queued ${job.title} at ${job.company_name} (${job.primary_platform}) for Auto-Apply / 1-Click approval.`
+        : `1-Click Applied to ${job.title} at ${job.company_name} (${job.primary_platform}).`,
+      JSON.stringify({ matchScore: eligibility.matchScore, platform: job.primary_platform }),
     ]
   );
 

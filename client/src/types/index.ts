@@ -1,4 +1,23 @@
-export type PlatformName = 'LinkedIn' | 'Internshala' | 'Unstop' | 'Indeed' | 'Glassdoor';
+export type PlatformSlug =
+  | 'linkedin'
+  | 'unstop'
+  | 'indeed'
+  | 'internshala'
+  | 'glassdoor'
+  | 'remotive'
+  | 'arbeitnow'
+  | 'himalayas';
+export type PlatformName =
+  | 'LinkedIn'
+  | 'Internshala'
+  | 'Unstop'
+  | 'Indeed'
+  | 'Glassdoor'
+  | 'Remotive'
+  | 'Arbeitnow'
+  | 'Himalayas';
+export type JobOpportunityType = 'internship' | 'full_time';
+export type JobWorkMode = 'remote' | 'hybrid' | 'onsite';
 export type OpportunityType = 'Internship' | 'Full-Time';
 export type ProfileOpportunityType = 'Internship' | 'Full-Time' | 'Both';
 export type WorkMode = 'Remote' | 'Hybrid' | 'On-Site';
@@ -18,6 +37,13 @@ export type EmailCategory =
   | 'INTERVIEW_INVITE'
   | 'OFFER_LETTER'
   | 'REJECTION_NOTICE';
+
+export interface JobSource {
+  platform: PlatformSlug;
+  external_id: string;
+  apply_url: string;
+  posted_at: string;
+}
 
 export interface User {
   id: string;
@@ -108,28 +134,41 @@ export interface EligibilityBreakdown {
 
 export interface EnrichedJob {
   id: string;
-  platform: PlatformName;
-  platform_job_id: string;
-  company: string;
+  dedupe_hash: string;
+  title: string;
+  company_name: string;
+  company_logo: string | null;
   company_domain: string;
   company_logo_color: string;
-  role_title: string;
-  opportunity_type: OpportunityType;
-  work_mode: WorkMode;
-  location: string;
-  stipend_or_ctc_label: string;
-  min_cgpa: number;
-  no_active_backlogs_required: boolean;
-  eligible_batches: number[];
+  opportunity_type: JobOpportunityType;
+  work_mode: JobWorkMode;
+  locations: string[];
+  compensation: string;
   required_skills: string[];
-  preferred_skills: string[];
-  description: string;
-  apply_url: string;
+  min_cgpa: number | null;
+  no_active_backlogs_required: boolean;
+  eligible_batches: string[];
+  sources: JobSource[];
+  primary_platform: PlatformSlug;
+  verified_apply_url: string;
+  link_verified_at: string | null;
+  description_snippet: string;
   posted_at: string;
+  expires_at: string;
+  is_active: boolean;
   eligibility: EligibilityBreakdown;
   applicationStatus: ApplicationStatus | null;
   applicationId: string | null;
   applyMethod: string | null;
+}
+
+export interface LiveFeedResponse {
+  jobs: EnrichedJob[];
+  totalCount: number;
+  platformCounts: Record<PlatformSlug | 'all', number>;
+  lastSyncedAt: string;
+  page: number;
+  limit: number;
 }
 
 export interface ApplicationRecord {
@@ -149,6 +188,8 @@ export interface ApplicationRecord {
   last_status_change_at: string;
   created_at: string;
   platform: PlatformName;
+  primary_platform?: PlatformSlug;
+  sources?: JobSource[];
   company: string;
   company_domain: string;
   company_logo_color: string;
@@ -162,7 +203,7 @@ export interface ApplicationRecord {
   description: string;
   required_skills: string[];
   min_cgpa: number;
-  eligible_batches: number[];
+  eligible_batches: string[];
   email_count?: number;
 }
 

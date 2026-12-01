@@ -359,21 +359,21 @@ export async function processAndSyncIncomingEmails(
   applicationsUpdated: number;
   excludedSamples: Array<{ subject: string; sender: string; reason: string }>;
 }> {
-  const appsRes = await db.query<Application & { company: string; role_title: string }>(
-    `SELECT a.*, j.company, j.role_title
+  const appsRes = await db.query<Application & { company_name: string; title: string }>(
+    `SELECT a.*, j.company_name, j.title
      FROM public.applications a
      JOIN public.job_listings j ON j.id = a.job_id
      WHERE a.user_id = $1`,
     [userId]
   );
 
-  const catalogRes = await db.query<{ company: string }>(
-    `SELECT DISTINCT company FROM public.job_listings`
+  const catalogRes = await db.query<{ company_name: string }>(
+    `SELECT DISTINCT company_name FROM public.job_listings`
   );
   const knownCompanies = Array.from(
     new Set([
-      ...appsRes.rows.map((r) => r.company),
-      ...catalogRes.rows.map((r) => r.company),
+      ...appsRes.rows.map((r) => r.company_name),
+      ...catalogRes.rows.map((r) => r.company_name),
     ])
   );
 
@@ -425,7 +425,7 @@ export async function processAndSyncIncomingEmails(
             userId,
             matchedApp.id,
             matchedApp.job_id,
-            `Auto-updated ${matchedApp.company} (${matchedApp.role_title}) to "${classification.targetAppStatus}" from email: "${raw.subject}".`,
+            `Auto-updated ${matchedApp.company_name} (${matchedApp.title}) to "${classification.targetAppStatus}" from email: "${raw.subject}".`,
             JSON.stringify({ category: classification.category, sender: raw.senderEmail }),
           ]
         );
@@ -460,7 +460,7 @@ export async function processAndSyncIncomingEmails(
         classification.confidence,
         classification.reason,
         classification.detectedCompany,
-        classification.detectedRole || matchedApp?.role_title || '',
+        classification.detectedRole || matchedApp?.title || '',
         matchedApp?.id || null,
         statusApplied,
         raw.receivedAt,
@@ -501,16 +501,16 @@ export async function syncUserGmail(userId: string) {
   if (tokenRow.connection_mode === 'oauth' && env.GOOGLE_CLIENT_ID) {
     rawMessages = await fetchRealGmailMessages(tokenRow);
   } else {
-    const userAppsRes = await db.query<{ company: string }>(
-      `SELECT DISTINCT j.company
+    const userAppsRes = await db.query<{ company_name: string }>(
+      `SELECT DISTINCT j.company_name
        FROM public.applications a
        JOIN public.job_listings j ON j.id = a.job_id
        WHERE a.user_id = $1
-       ORDER BY j.company
+       ORDER BY j.company_name
        LIMIT 6`,
       [userId]
     );
-    rawMessages = buildSandboxMixedInbox(userAppsRes.rows.map((r) => r.company));
+    rawMessages = buildSandboxMixedInbox(userAppsRes.rows.map((r) => r.company_name));
   }
 
   return processAndSyncIncomingEmails(userId, rawMessages);

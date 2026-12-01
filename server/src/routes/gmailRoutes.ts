@@ -170,12 +170,12 @@ router.post('/simulate', requireAuth, async (req, res) => {
     };
 
     if (!d.persistIfCareer) {
-      const companiesRes = await db.query<{ company: string }>(
-        `SELECT DISTINCT company FROM public.job_listings`
+      const companiesRes = await db.query<{ company_name: string }>(
+        `SELECT DISTINCT company_name FROM public.job_listings`
       );
       const preview = await classifyCareerEmail(
         rawEmail,
-        companiesRes.rows.map((c) => c.company)
+        companiesRes.rows.map((c) => c.company_name)
       );
       res.json({ previewOnly: true, classification: preview });
       return;
@@ -206,9 +206,19 @@ router.get('/emails', requireAuth, async (req, res) => {
       `SELECT
         fe.*,
         a.status AS app_status,
-        j.company AS app_company,
-        j.role_title AS app_role,
-        j.platform AS app_platform
+        j.company_name AS app_company,
+        j.title AS app_role,
+        CASE j.primary_platform
+          WHEN 'linkedin' THEN 'LinkedIn'
+          WHEN 'internshala' THEN 'Internshala'
+          WHEN 'unstop' THEN 'Unstop'
+          WHEN 'indeed' THEN 'Indeed'
+          WHEN 'glassdoor' THEN 'Glassdoor'
+          WHEN 'remotive' THEN 'Remotive'
+          WHEN 'arbeitnow' THEN 'Arbeitnow'
+          WHEN 'himalayas' THEN 'Himalayas'
+          ELSE j.primary_platform
+        END AS app_platform
        FROM public.filtered_emails fe
        LEFT JOIN public.applications a ON a.id = fe.linked_application_id
        LEFT JOIN public.job_listings j ON j.id = a.job_id

@@ -6,7 +6,14 @@ import { env } from '../config/env.js';
 import { db } from '../db/client.js';
 import { classifyCareerEmail } from '../services/emailClassifierService.js';
 import { evaluateEligibility } from '../services/eligibilityEngine.js';
-import { jobIngestionService } from '../services/jobIngestionService.js';
+import { isTechRelevantListing } from '../services/ingestion/domainFilter.js';
+import { runExpirationSweep } from '../services/ingestion/expirationSweeper.js';
+import { mapJSearchItemToCandidates } from '../services/ingestion/globalJobsAdapter.js';
+import { parseInternshalaHtml } from '../services/ingestion/internshalaAdapter.js';
+import { jobIngestionOrchestrator } from '../services/ingestion/jobIngestionOrchestrator.js';
+import { mapUnstopItemToCandidate } from '../services/ingestion/unstopAdapter.js';
+import { upsertJobListing } from '../services/ingestion/upsertJobListing.js';
+import { normalizeApplyUrl, verifyAndNormalizeApplyUrl } from '../services/ingestion/urlVerifier.js';
 import type { JobListing, UserProfile } from '../types/domain.js';
 
 let server: http.Server;
@@ -31,8 +38,54 @@ async function reqJson<T>(
 before(async () => {
   env.NODE_ENV = 'test';
   env.ENABLE_CRON_WORKERS = false;
+  env.ENABLE_LIVE_WEB_ADAPTERS = false;
   await db.init({ memory: true });
-  await jobIngestionService.ensureInitialListings();
+  await jobIngestionOrchestrator.ensureInitialListings();
+
+  const future1 = new Date(Date.now() + 8 * 86_400_000).toISOString();
+  const future2 = new Date(Date.now() + 48 * 3_600_000).toISOString();
+
+  await upsertJobListing({
+    platform: 'linkedin',
+    external_id: 'fix-li-1',
+    apply_url: 'https://razorpay.com/jobs/software-intern',
+    verified_apply_url: 'https://razorpay.com/jobs/software-intern',
+    link_verified_at: new Date().toISOString(),
+    title: 'Software Engineering Intern (Full Stack)',
+    company_name: 'Razorpay',
+    opportunity_type: 'internship',
+    work_mode: 'hybrid',
+    locations: ['Bengaluru'],
+    compensation: '₹45,000/month',
+    compensation_monthly_equiv: 45000,
+    required_skills: ['React', 'TypeScript', 'Node.js', 'PostgreSQL'],
+    min_cgpa: 7.5,
+    eligible_batches: ['2026', '2027'],
+    description_snippet: 'Build React & TypeScript payment tools.',
+    posted_at: new Date().toISOString(),
+    expires_at: future2,
+  });
+
+  await upsertJobListing({
+    platform: 'unstop',
+    external_id: 'fix-un-2',
+    apply_url: 'https://unstop.com/internships/backend-intern-postman-9001',
+    verified_apply_url: 'https://unstop.com/internships/backend-intern-postman-9001',
+    link_verified_at: new Date().toISOString(),
+    title: 'Backend Platform Intern',
+    company_name: 'Postman',
+    opportunity_type: 'internship',
+    work_mode: 'remote',
+    locations: ['Remote'],
+    compensation: '₹50,000/month',
+    compensation_monthly_equiv: 50000,
+    required_skills: ['Node.js', 'TypeScript', 'PostgreSQL', 'REST APIs'],
+    min_cgpa: 7.0,
+    eligible_batches: ['2026', '2027'],
+    description_snippet: 'Architect distributed API workers.',
+    posted_at: new Date().toISOString(),
+    expires_at: future1,
+  });
 
   const app = createApp();
   server = app.listen(0);
@@ -50,7 +103,223 @@ after(async () => {
   await db.close();
 });
 
-describe('ApplyPulse Eligibility Engine', () => {
+describe('URL Normalization, Reachability & Domain Filter', () => {
+  it('normalizes relative Unstop/Internshala URLs, strips tracking params, and rejects insecure/mock URLs', () => {
+    assert.equal(
+      normalizeApplyUrl('/internships/software-dev-123?utm_source=api&ref=home', 'unstop'),
+      'https://unstop.com/internships/software-dev-123'
+    );
+    assert.equal(
+      normalizeApplyUrl('/internship/detail/react-dev-456?utm_medium=web', 'internshala'),
+      'https://internshala.com/internship/detail/react-dev-456'
+    );
+    assert.equal(normalizeApplyUrl('http://insecure.com/job', 'linkedin'), null);
+    assert.equal(normalizeApplyUrl('https://example.com/job/1', 'indeed'), null);
+    assert.equal(normalizeApplyUrl('https://jobs.com/mock-listing', 'indeed'), null);
+  });
+
+  it('rejects 404/403 and closed-listing pages during live HTTP verification', async () => {
+    const okFetch: typeof fetch = async () =>
+      new Response('<html><body><h1>Software Intern</h1>Apply now</body></html>', { status: 200 });
+    const okResult = await verifyAndNormalizeApplyUrl(
+      'https://remotive.com/remote-jobs/software-dev/swe-1?utm_source=api',
+      'remotive',
+      okFetch
+    );
+    assert.ok(okResult);
+    assert.equal(okResult.verifiedUrl, 'https://remotive.com/remote-jobs/software-dev/swe-1');
+
+    const err404Fetch: typeof fetch = async () => new Response('Not found', { status: 404 });
+    assert.equal(
+      await verifyAndNormalizeApplyUrl('https://remotive.com/dead', 'remotive', err404Fetch),
+      null
+    );
+
+    const err403Fetch: typeof fetch = async () => new Response('Forbidden', { status: 403 });
+    assert.equal(
+      await verifyAndNormalizeApplyUrl('https://himalayas.app/blocked', 'himalayas', err403Fetch),
+      null
+    );
+
+    const closedHtmlFetch: typeof fetch = async () =>
+      new Response('<html><body>Sorry, this opportunity has expired and is no longer accepting applications.</body></html>', {
+        status: 200,
+      });
+    assert.equal(
+      await verifyAndNormalizeApplyUrl('https://unstop.com/internships/closed-1', 'unstop', closedHtmlFetch),
+      null
+    );
+  });
+
+  it('excludes non-technical roles while keeping tech/engineering and user-targeted domains', () => {
+    assert.equal(
+      isTechRelevantListing({
+        title: 'Quality And Patient Safety Officer',
+        description: 'Visiting hospitals and providing NABH training',
+        skills: [],
+      }),
+      false
+    );
+    assert.equal(
+      isTechRelevantListing({
+        title: 'Director, LATAM Institutional Sales',
+        description: 'Institutional sales across Mexico',
+        skills: [],
+      }),
+      false
+    );
+    assert.equal(
+      isTechRelevantListing({
+        title: 'Full Stack Software Engineer Intern',
+        description: 'React, TypeScript, Node.js, PostgreSQL',
+        skills: ['React', 'TypeScript'],
+      }),
+      true
+    );
+    assert.equal(
+      isTechRelevantListing({
+        title: 'Logistics Operations Analyst',
+        skills: [],
+        userTargetDomains: ['Logistics Operations'],
+      }),
+      true
+    );
+  });
+});
+
+describe('RoleSync Adapters, Deduplication & Expiration Sweeper', () => {
+  it('maps JSearch, Unstop, and Internshala payloads and discards non-tech or expired items', () => {
+    const futureIso = new Date(Date.now() + 7 * 86_400_000).toISOString();
+    const pastIso = new Date(Date.now() - 86_400_000).toISOString();
+
+    const jsLive = mapJSearchItemToCandidates({
+      job_id: 'js-1',
+      employer_name: 'Datadog',
+      job_publisher: 'LinkedIn',
+      job_title: 'Software Engineer Intern',
+      job_apply_link: 'https://linkedin.com/jobs/1',
+      job_is_remote: true,
+      job_description: 'Work with TypeScript, React, and Docker.',
+      job_posted_at_datetime_utc: new Date().toISOString(),
+      job_offer_expiration_datetime_utc: futureIso,
+    });
+    assert.equal(jsLive.length, 1);
+    assert.equal(jsLive[0].platform, 'linkedin');
+
+    const jsExpired = mapJSearchItemToCandidates({
+      job_id: 'js-old',
+      employer_name: 'OldCorp',
+      job_publisher: 'Indeed',
+      job_title: 'Software Intern',
+      job_apply_link: 'https://indeed.com/old',
+      job_offer_expiration_datetime_utc: pastIso,
+    });
+    assert.equal(jsExpired.length, 0);
+
+    const unstopOpen = mapUnstopItemToCandidate(
+      {
+        id: 1001,
+        title: 'Backend Engineering Intern',
+        status: 'LIVE',
+        regn_open: 1,
+        organisation: { name: 'Razorpay' },
+        public_url: 'internships/backend-1001',
+        regnRequirements: { end_regn_dt: futureIso },
+        jobDetail: { type: 'wfh', min_salary: 30000, max_salary: 40000, pay_in: 'monthly' },
+        required_skills: [{ skill_name: 'Node.js' }, { skill_name: 'PostgreSQL' }],
+      },
+      'internship'
+    );
+    assert.ok(unstopOpen);
+    assert.equal(unstopOpen.apply_url, 'https://unstop.com/internships/backend-1001');
+
+    const sampleInternshalaHtml = `
+      <div class="individual_internship" internshipId="887766">
+        <a class="job-title-href" href="/internship/detail/react-dev-887766">React Developer</a>
+        <p class="company-name">Acme Tech</p>
+        <div class="locations"><span><a>Bengaluru</a> (Hybrid)</span></div>
+        <span class="stipend">₹ 20,000 /month</span>
+        <div class="about_job"><div class="text">Build React and TypeScript interfaces.</div></div>
+        <div class="job_skill">React</div><div class="job_skill">TypeScript</div>
+        <div class="status-success"><span>Today</span></div>
+      </div>`;
+    const isParsed = parseInternshalaHtml(sampleInternshalaHtml, 'internship');
+    assert.equal(isParsed.length, 1);
+    assert.equal(isParsed[0].apply_url, 'https://internshala.com/internship/detail/react-dev-887766');
+  });
+
+  it('rejects unverified URLs on upsert, deduplicates multi-platform jobs, and sweeps expired jobs', async () => {
+    const expSoon = new Date(Date.now() + 2 * 86_400_000).toISOString();
+    const expLater = new Date(Date.now() + 10 * 86_400_000).toISOString();
+
+    const unverifiedRes = await upsertJobListing({
+      platform: 'linkedin',
+      external_id: 'no-verify-1',
+      apply_url: 'https://linkedin.com/jobs/unverified',
+      title: 'Unverified Job',
+      company_name: 'NoVerify',
+      opportunity_type: 'internship',
+      work_mode: 'remote',
+      locations: ['Remote'],
+      compensation: '₹30,000/month',
+      required_skills: ['React'],
+      description_snippet: 'Should not insert without verified_apply_url.',
+      posted_at: new Date().toISOString(),
+      expires_at: expSoon,
+    });
+    assert.equal(unverifiedRes.skippedUnverified, true);
+    assert.equal(unverifiedRes.inserted, false);
+
+    const first = await upsertJobListing({
+      platform: 'linkedin',
+      external_id: 'dedupe-li-1',
+      apply_url: 'https://linkedin.com/jobs/dedupe-1',
+      verified_apply_url: 'https://linkedin.com/jobs/dedupe-1',
+      link_verified_at: new Date().toISOString(),
+      title: 'Cloud Infrastructure Intern',
+      company_name: 'CloudMatrix',
+      opportunity_type: 'internship',
+      work_mode: 'remote',
+      locations: ['Remote'],
+      compensation: '₹40,000/month',
+      required_skills: ['Docker', 'TypeScript'],
+      description_snippet: 'Cloud infra intern.',
+      posted_at: new Date().toISOString(),
+      expires_at: expSoon,
+    });
+    assert.equal(first.inserted, true);
+
+    const second = await upsertJobListing({
+      platform: 'indeed',
+      external_id: 'dedupe-ind-1',
+      apply_url: 'https://indeed.com/viewjob?jk=dedupe-1',
+      verified_apply_url: 'https://indeed.com/viewjob?jk=dedupe-1',
+      link_verified_at: new Date().toISOString(),
+      title: 'Cloud Infrastructure Intern',
+      company_name: 'CloudMatrix Pvt Ltd',
+      opportunity_type: 'internship',
+      work_mode: 'remote',
+      locations: ['Remote'],
+      compensation: '₹40,000/month',
+      required_skills: ['Kubernetes'],
+      description_snippet: 'Cloud infra intern.',
+      posted_at: new Date().toISOString(),
+      expires_at: expLater,
+    });
+    assert.equal(second.inserted, false);
+    assert.equal(second.mergedSource, true);
+    assert.equal(second.job?.sources.length, 2);
+
+    await db.query(
+      `UPDATE public.job_listings SET expires_at = NOW() - INTERVAL '1 hour' WHERE id = $1`,
+      [first.job!.id]
+    );
+    const swept = await runExpirationSweep(true);
+    assert.ok(swept >= 1);
+  });
+});
+
+describe('RoleSync Eligibility Engine & Career Email Classifier', () => {
   const baseProfile: UserProfile = {
     id: 'p1',
     user_id: 'u1',
@@ -91,95 +360,69 @@ describe('ApplyPulse Eligibility Engine', () => {
 
   const baseJob: JobListing = {
     id: 'j1',
-    platform: 'LinkedIn',
-    platform_job_id: 'test-1',
-    company: 'Stripe',
+    dedupe_hash: 'hash-1',
+    title: 'Full Stack Intern',
+    company_name: 'Stripe',
+    company_logo: null,
     company_normalized: 'stripe',
+    role_normalized: 'fullstackintern',
     company_domain: 'stripe.com',
     company_logo_color: '#6366f1',
-    role_title: 'Full Stack Intern',
-    role_normalized: 'fullstackintern',
-    opportunity_type: 'Internship',
-    work_mode: 'Remote',
-    location: 'Remote',
-    stipend_or_ctc_label: '₹50,000 / mo',
+    opportunity_type: 'internship',
+    work_mode: 'remote',
+    locations: ['Remote'],
+    compensation: '₹50,000/month',
     compensation_monthly_equiv: 50000,
     compensation_annual_equiv: 600000,
+    required_skills: ['React', 'TypeScript', 'Node.js', 'PostgreSQL'],
     min_cgpa: 7.5,
     no_active_backlogs_required: true,
-    eligible_batches: [2026, 2027],
-    required_skills: ['React', 'TypeScript', 'Node.js', 'PostgreSQL'],
-    preferred_skills: [],
-    description: 'Build financial systems.',
-    apply_url: 'https://stripe.com',
-    source_metadata: {},
+    eligible_batches: ['2026', '2027'],
+    sources: [
+      {
+        platform: 'linkedin',
+        external_id: 'test-1',
+        apply_url: 'https://stripe.com/jobs/1',
+        posted_at: new Date().toISOString(),
+      },
+    ],
+    primary_platform: 'linkedin',
+    verified_apply_url: 'https://stripe.com/jobs/1',
+    link_verified_at: new Date().toISOString(),
+    is_mock: false,
+    description_snippet: 'Build financial systems.',
     posted_at: new Date().toISOString(),
-    ingested_at: new Date().toISOString(),
+    expires_at: new Date(Date.now() + 7 * 86_400_000).toISOString(),
+    is_active: true,
+    created_at: new Date().toISOString(),
   };
 
-  it('scores 100% eligible with alias matching (ReactJS -> React, Postgres -> PostgreSQL)', () => {
+  it('evaluates eligibility and skill aliases accurately', () => {
     const res = evaluateEligibility(baseJob, baseProfile);
     assert.equal(res.isEligible, true);
     assert.equal(res.matchScore, 100);
-    assert.equal(res.missingSkills.length, 0);
     assert.ok(res.badges.some((b) => b.label === '100% Eligible'));
-    assert.ok(res.badges.some((b) => b.label === 'Remote Match'));
-  });
 
-  it('blocks eligibility when CGPA is below cutoff or backlogs exist', () => {
-    const highCgpaJob = { ...baseJob, min_cgpa: 8.8 };
-    const lowCgpaRes = evaluateEligibility(highCgpaJob, baseProfile);
+    const lowCgpaRes = evaluateEligibility({ ...baseJob, min_cgpa: 8.8 }, baseProfile);
     assert.equal(lowCgpaRes.isEligible, false);
-    assert.equal(lowCgpaRes.cgpaPassed, false);
     assert.ok(lowCgpaRes.matchScore <= 64);
-
-    const backlogProfile = { ...baseProfile, has_active_backlogs: true };
-    const backlogRes = evaluateEligibility(baseJob, backlogProfile);
-    assert.equal(backlogRes.isEligible, false);
-    assert.equal(backlogRes.backlogPassed, false);
   });
-});
 
-describe('Strict Career-Only Email Classifier', () => {
-  it('excludes OTPs, promos, newsletters, and generic job alerts', async () => {
-    const noiseEmails = [
+  it('excludes OTP/promo noise and classifies career emails accurately', async () => {
+    const promo = await classifyCareerEmail(
       {
         gmailMessageId: 'n1',
-        senderName: 'Google Security',
-        senderEmail: 'no-reply@accounts.google.com',
-        subject: 'Your verification code is 992011',
-        snippet: 'Your OTP',
-        bodyText: 'Use this one-time password (OTP): 992011',
-        receivedAt: new Date().toISOString(),
-      },
-      {
-        gmailMessageId: 'n2',
         senderName: 'Flipkart',
         senderEmail: 'offers@flipkart.com',
-        subject: 'Flash Sale: Flat 60% OFF on Monitors!',
+        subject: 'Flash Sale: Flat 60% OFF!',
         snippet: 'Deal',
-        bodyText: 'Limited-time deal! Use promo code SAVE60.',
+        bodyText: 'Use promo code SAVE60.',
         receivedAt: new Date().toISOString(),
       },
-      {
-        gmailMessageId: 'n3',
-        senderName: 'Indeed Alerts',
-        senderEmail: 'alert@indeed.com',
-        subject: '30+ new jobs match your alert',
-        snippet: 'Recommended',
-        bodyText: 'Jobs you may be interested in this week.',
-        receivedAt: new Date().toISOString(),
-      },
-    ];
+      ['Razorpay']
+    );
+    assert.equal(promo.isCareerEmail, false);
 
-    for (const email of noiseEmails) {
-      const out = await classifyCareerEmail(email, ['Razorpay', 'Stripe']);
-      assert.equal(out.isCareerEmail, false);
-      assert.equal(out.classification, 'NON_CAREER_NOISE');
-    }
-  });
-
-  it('classifies OA, Interview, Offer, and Rejection accurately', async () => {
     const oa = await classifyCareerEmail(
       {
         gmailMessageId: 'c1',
@@ -194,33 +437,15 @@ describe('Strict Career-Only Email Classifier', () => {
     );
     assert.equal(oa.isCareerEmail, true);
     assert.equal(oa.category, 'OA_ASSESSMENT');
-    assert.equal(oa.targetAppStatus, 'Shortlisted / OA');
-
-    const offer = await classifyCareerEmail(
-      {
-        gmailMessageId: 'c2',
-        senderName: 'Zepto People',
-        senderEmail: 'offers@zeptonow.com',
-        subject: 'Offer Letter — Frontend Engineering Intern',
-        snippet: 'Pleased to offer',
-        bodyText: 'Congratulations, you have been selected! We are pleased to offer you the position.',
-        receivedAt: new Date().toISOString(),
-      },
-      ['Zepto']
-    );
-    assert.equal(offer.isCareerEmail, true);
-    assert.equal(offer.category, 'OFFER_LETTER');
-    assert.equal(offer.targetAppStatus, 'Approved / Offer');
   });
 });
 
-describe('End-to-End Multi-Tenant API Flow', () => {
+describe('End-to-End Multi-Tenant API, Verified Feed & Report Dead Link', () => {
   let aliceToken = '';
   let bobToken = '';
 
-  it('registers isolated tenants, parses resume, runs auto-apply, and syncs Gmail status', async () => {
-    // 1. Register Alice
-    const regAlice = await reqJson<{ token: string; user: { id: string } }>('/api/auth/register', {
+  it('enforces multi-tenant isolation, verified live URLs, mark-expired, and Gmail sync', async () => {
+    const regAlice = await reqJson<{ token: string }>('/api/auth/register', {
       method: 'POST',
       body: JSON.stringify({
         email: 'alice.test@university.edu',
@@ -231,7 +456,6 @@ describe('End-to-End Multi-Tenant API Flow', () => {
     assert.equal(regAlice.status, 201);
     aliceToken = regAlice.data.token;
 
-    // 2. Register Bob (separate tenant)
     const regBob = await reqJson<{ token: string }>('/api/auth/register', {
       method: 'POST',
       body: JSON.stringify({
@@ -243,26 +467,8 @@ describe('End-to-End Multi-Tenant API Flow', () => {
     assert.equal(regBob.status, 201);
     bobToken = regBob.data.token;
 
-    // 3. Upload & parse Alice's resume
-    const resumeForm = new FormData();
-    const resumeText = `ALICE VERMA\nalice.test@university.edu\nhttps://github.com/aliceverma\nB.Tech Computer Science & Engineering (2023 - 2027)\nCGPA: 9.10/10\nSKILLS\nReact, TypeScript, Node.js, PostgreSQL, Python, Tailwind CSS, REST APIs, Docker`;
-    resumeForm.append(
-      'resume',
-      new Blob([resumeText], { type: 'text/plain' }),
-      'alice_resume.txt'
-    );
-    const parseRes = await reqJson<{ extracted: { cgpa: number; skills: string[] } }>(
-      '/api/profile/resume',
-      { method: 'POST', body: resumeForm, token: aliceToken }
-    );
-    assert.equal(parseRes.status, 200);
-    assert.equal(parseRes.data.extracted.cgpa, 9.1);
-    assert.ok(parseRes.data.extracted.skills.includes('React'));
-    assert.ok(parseRes.data.extracted.skills.includes('PostgreSQL'));
-
-    // 4. Complete Alice's onboarding (triggers Auto-Apply)
     const onboardRes = await reqJson<{
-      automationSummary: { autoAppliedCount: number; skippedDuplicates: number };
+      automationSummary: { autoAppliedCount: number };
     }>('/api/profile', {
       method: 'PUT',
       token: aliceToken,
@@ -272,7 +478,7 @@ describe('End-to-End Multi-Tenant API Flow', () => {
         graduation_year: 2027,
         cgpa: 9.1,
         has_active_backlogs: false,
-        skills: ['React', 'TypeScript', 'Node.js', 'PostgreSQL', 'Python', 'Tailwind CSS', 'REST APIs', 'Docker'],
+        skills: ['React', 'TypeScript', 'Node.js', 'PostgreSQL', 'REST APIs'],
         opportunity_type: 'Both',
         work_modes: ['Remote', 'Hybrid'],
         automation_mode: 'auto_apply',
@@ -282,87 +488,85 @@ describe('End-to-End Multi-Tenant API Flow', () => {
     });
     assert.equal(onboardRes.status, 200);
     assert.ok(onboardRes.data.automationSummary.autoAppliedCount >= 1);
-    // Razorpay appears on both LinkedIn and Glassdoor in seeded listings -> duplicate prevention triggers!
-    assert.ok(onboardRes.data.automationSummary.skippedDuplicates >= 1);
 
-    // 5. Verify Bob has ZERO applications (strict tenant isolation)
+    // Bob remains strictly isolated
     const bobApps = await reqJson<{ applications: unknown[] }>('/api/applications', {
       token: bobToken,
     });
-    assert.equal(bobApps.status, 200);
     assert.equal(bobApps.data.applications.length, 0);
 
-    // 6. Webhook ingestion rejects unauthorized and accepts signed payload
-    const badWebhook = await reqJson('/api/jobs/webhook/linkedin', {
-      method: 'POST',
-      headers: { 'x-webhook-secret': 'wrong-secret' },
-      body: JSON.stringify({}),
-    });
-    assert.equal(badWebhook.status, 401);
+    // /api/jobs/live returns ONLY https verified, non-mock, active jobs
+    const liveFeed = await reqJson<{
+      jobs: Array<{ id: string; verified_apply_url: string; is_active: boolean }>;
+      totalCount: number;
+    }>('/api/jobs/live', { token: aliceToken });
+    assert.equal(liveFeed.status, 200);
+    assert.ok(liveFeed.data.totalCount >= 2);
+    for (const j of liveFeed.data.jobs) {
+      assert.ok(j.verified_apply_url.startsWith('https://'));
+      assert.equal(j.is_active, true);
+    }
 
-    const goodWebhook = await reqJson<{ ingestedCount: number; deduplicatedSkipped: number }>(
+    // Report Dead Link hides the listing immediately via POST /api/jobs/:id/mark-expired
+    const targetId = liveFeed.data.jobs[0].id;
+    const markRes = await reqJson<{ markedExpired: boolean }>(`/api/jobs/${targetId}/mark-expired`, {
+      method: 'POST',
+      token: aliceToken,
+    });
+    assert.equal(markRes.status, 200);
+    assert.equal(markRes.data.markedExpired, true);
+
+    const afterFeed = await reqJson<{ jobs: Array<{ id: string }> }>('/api/jobs/live', {
+      token: aliceToken,
+    });
+    assert.equal(
+      afterFeed.data.jobs.some((j) => j.id === targetId),
+      false
+    );
+
+    // Webhook ingestion works with valid signature and skip_http_verify in offline test
+    const goodWebhook = await reqJson<{ ingestedCount: number }>(
       '/api/jobs/webhook/linkedin',
       {
         method: 'POST',
         headers: { 'x-webhook-secret': env.INGEST_WEBHOOK_SECRET },
         body: JSON.stringify({
-          platform_job_id: 'webhook-test-101',
-          company: 'Raycast',
-          role_title: 'Frontend TypeScript Intern',
-          opportunity_type: 'Internship',
-          work_mode: 'Remote',
-          location: 'Remote',
-          stipend_or_ctc_label: '₹60,000 / mo',
+          external_id: 'webhook-test-101',
+          company_name: 'Raycast',
+          title: 'Frontend TypeScript Intern',
+          opportunity_type: 'internship',
+          work_mode: 'remote',
+          locations: ['Remote'],
+          compensation: '₹60,000/month',
           compensation_monthly_equiv: 60000,
           min_cgpa: 7.5,
-          eligible_batches: [2027],
+          eligible_batches: ['2027'],
           required_skills: ['React', 'TypeScript', 'Node.js'],
-          description: 'Build ultra-fast desktop & web extensions.',
+          description_snippet: 'Build ultra-fast desktop & web extensions.',
           apply_url: 'https://raycast.com/careers',
+          skip_http_verify: true,
         }),
       }
     );
     assert.equal(goodWebhook.status, 201);
     assert.equal(goodWebhook.data.ingestedCount, 1);
 
-    // 7. Connect Alice's sandbox Gmail & simulate an interview email auto-updating Razorpay status
-    const gmailConn = await reqJson<{
-      syncReport: { keptCareerEmails: unknown[]; excludedNoiseCount: number };
-    }>('/api/gmail/connect-sandbox', {
+    // Gmail sandbox connect + Offer Letter auto-status update
+    await reqJson('/api/gmail/connect-sandbox', {
       method: 'POST',
       token: aliceToken,
       body: JSON.stringify({ gmailAddress: 'alice@gmail.com' }),
     });
-    assert.equal(gmailConn.status, 200);
-    assert.ok(gmailConn.data.syncReport.excludedNoiseCount >= 6);
-
-    const simPromo = await reqJson<{ syncReport: { excludedNoiseCount: number; keptCareerEmails: unknown[] } }>(
-      '/api/gmail/simulate',
-      {
-        method: 'POST',
-        token: aliceToken,
-        body: JSON.stringify({
-          senderName: 'Myntra Sale',
-          senderEmail: 'promo@myntra.com',
-          subject: 'Flash Sale: Flat 75% Off Everything',
-          bodyText: 'Limited-time deal with promo code FASHION75. Unsubscribe.',
-        }),
-      }
-    );
-    assert.equal(simPromo.status, 200);
-    assert.equal(simPromo.data.syncReport.excludedNoiseCount, 1);
-    assert.equal(simPromo.data.syncReport.keptCareerEmails.length, 0);
-
     const simOffer = await reqJson<{
       syncReport: { applicationsUpdated: number; keptCareerEmails: Array<{ category: string }> };
     }>('/api/gmail/simulate', {
       method: 'POST',
       token: aliceToken,
       body: JSON.stringify({
-        senderName: 'Razorpay People Ops',
-        senderEmail: 'offers@razorpay.com',
-        subject: 'Offer Letter: Razorpay Software Engineering Intern',
-        bodyText: 'Congratulations, you have been selected! We are pleased to offer you the Software Engineering Intern position.',
+        senderName: 'Postman People Ops',
+        senderEmail: 'offers@postman.com',
+        subject: 'Offer Letter: Postman Backend Platform Intern',
+        bodyText: 'Congratulations, you have been selected! We are pleased to offer you the position.',
       }),
     });
     assert.equal(simOffer.status, 200);

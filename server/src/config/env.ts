@@ -8,7 +8,6 @@ const __dirname = path.dirname(__filename);
 export const SERVER_ROOT = path.resolve(__dirname, '../..');
 export const WORKSPACE_ROOT = path.resolve(SERVER_ROOT, '..');
 
-// Load .env from workspace root first, then server directory if present
 const rootEnvPath = path.join(WORKSPACE_ROOT, '.env');
 const serverEnvPath = path.join(SERVER_ROOT, '.env');
 if (fs.existsSync(rootEnvPath)) {
@@ -44,12 +43,26 @@ export const env = {
   GOOGLE_GMAIL_REDIRECT_URI:
     process.env.GOOGLE_GMAIL_REDIRECT_URI || 'http://localhost:4000/api/gmail/oauth/callback',
 
+  JSEARCH_API_KEY: (process.env.JSEARCH_API_KEY || '').trim(),
+  JSEARCH_QUERIES: (
+    process.env.JSEARCH_QUERIES ||
+    'Software Engineer Intern India,Full Stack Developer Remote,Frontend Developer Intern,Backend Software Engineer'
+  )
+    .split(',')
+    .map((q) => q.trim())
+    .filter(Boolean),
+  APIFY_API_TOKEN: (process.env.APIFY_API_TOKEN || '').trim(),
+  APIFY_UNSTOP_ACTOR_ID: (process.env.APIFY_UNSTOP_ACTOR_ID || '').trim(),
+  APIFY_INTERNSHALA_ACTOR_ID: (process.env.APIFY_INTERNSHALA_ACTOR_ID || '').trim(),
+  ENABLE_LIVE_WEB_ADAPTERS: process.env.ENABLE_LIVE_WEB_ADAPTERS !== 'false',
+
   GEMINI_API_KEY: (process.env.GEMINI_API_KEY || '').trim(),
   OPENAI_API_KEY: (process.env.OPENAI_API_KEY || '').trim(),
   AI_MODEL: process.env.AI_MODEL || 'gpt-4o-mini',
 
   ENABLE_CRON_WORKERS: process.env.ENABLE_CRON_WORKERS !== 'false',
-  JOB_POLL_CRON: process.env.JOB_POLL_CRON || '*/5 * * * *',
+  JOB_SWEEP_CRON: process.env.JOB_SWEEP_CRON || '*/30 * * * *',
+  JOB_INGEST_CRON: process.env.JOB_INGEST_CRON || '0 */2 * * *',
   GMAIL_SYNC_CRON: process.env.GMAIL_SYNC_CRON || '*/3 * * * *',
   INGEST_WEBHOOK_SECRET: process.env.INGEST_WEBHOOK_SECRET || 'applypulse-webhook-dev-secret',
 };

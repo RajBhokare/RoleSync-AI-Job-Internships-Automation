@@ -101,40 +101,84 @@ CREATE TRIGGER trg_user_profiles_updated_at
   FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
 
 -- ==============================================================================
--- 3. JOB LISTINGS (Multi-Platform Aggregated Feed)
+-- 3. JOB LISTINGS (RoleSync Multi-Platform Live & Non-Expired Aggregated Feed)
 -- ==============================================================================
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_type WHERE typname = 'job_opportunity_type') THEN
+    CREATE TYPE public.job_opportunity_type AS ENUM ('internship', 'full_time');
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_type WHERE typname = 'job_work_mode') THEN
+    CREATE TYPE public.job_work_mode AS ENUM ('remote', 'hybrid', 'onsite');
+  END IF;
+END $$;
+
 CREATE TABLE IF NOT EXISTS public.job_listings (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  platform TEXT NOT NULL CHECK (platform IN ('LinkedIn', 'Internshala', 'Unstop', 'Indeed', 'Glassdoor')),
-  platform_job_id TEXT NOT NULL,
-  company TEXT NOT NULL,
-  company_normalized TEXT NOT NULL,
-  company_domain TEXT NOT NULL,
+  dedupe_hash TEXT NOT NULL UNIQUE,
+  title TEXT NOT NULL,
+  company_name TEXT NOT NULL,
+  company_logo TEXT,
+  company_normalized TEXT NOT NULL DEFAULT '',
+  role_normalized TEXT NOT NULL DEFAULT '',
+  company_domain TEXT NOT NULL DEFAULT '',
   company_logo_color TEXT NOT NULL DEFAULT '#6366f1',
-  role_title TEXT NOT NULL,
-  role_normalized TEXT NOT NULL,
-  opportunity_type TEXT NOT NULL CHECK (opportunity_type IN ('Internship', 'Full-Time')),
-  work_mode TEXT NOT NULL CHECK (work_mode IN ('Remote', 'Hybrid', 'On-Site')),
-  location TEXT NOT NULL,
-  stipend_or_ctc_label TEXT NOT NULL,
+  opportunity_type public.job_opportunity_type NOT NULL,
+  work_mode public.job_work_mode NOT NULL,
+  locations TEXT[] NOT NULL DEFAULT ARRAY[]::TEXT[],
+  compensation TEXT NOT NULL DEFAULT 'Competitive / Not Disclosed',
   compensation_monthly_equiv INTEGER NOT NULL DEFAULT 0,
   compensation_annual_equiv INTEGER NOT NULL DEFAULT 0,
-  min_cgpa NUMERIC(4,2) NOT NULL DEFAULT 0.00,
+  required_skills TEXT[] NOT NULL DEFAULT ARRAY[]::TEXT[],
+  min_cgpa NUMERIC(4,2),
   no_active_backlogs_required BOOLEAN NOT NULL DEFAULT TRUE,
-  eligible_batches JSONB NOT NULL DEFAULT '[]'::jsonb,
-  required_skills JSONB NOT NULL DEFAULT '[]'::jsonb,
-  preferred_skills JSONB NOT NULL DEFAULT '[]'::jsonb,
-  description TEXT NOT NULL,
-  apply_url TEXT NOT NULL,
-  source_metadata JSONB NOT NULL DEFAULT '{}'::jsonb,
+  eligible_batches TEXT[] NOT NULL DEFAULT ARRAY[]::TEXT[],
+  sources JSONB NOT NULL DEFAULT '[]'::jsonb,
+  primary_platform TEXT NOT NULL CHECK (
+    primary_platform IN (
+      'linkedin',
+      'unstop',
+      'indeed',
+      'internshala',
+      'glassdoor',
+      'remotive',
+      'arbeitnow',
+      'himalayas'
+    )
+  ),
+  verified_apply_url TEXT NOT NULL,
+  link_verified_at TIMESTAMPTZ,
+  is_mock BOOLEAN NOT NULL DEFAULT FALSE,
+  description_snippet TEXT NOT NULL DEFAULT '',
   posted_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-  ingested_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-  CONSTRAINT uq_job_platform_id UNIQUE (platform, platform_job_id)
+  expires_at TIMESTAMPTZ NOT NULL,
+  is_active BOOLEAN NOT NULL DEFAULT TRUE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+CREATE INDEX IF NOT EXISTS idx_job_listings_dedupe_hash ON public.job_listings (dedupe_hash);
 CREATE INDEX IF NOT EXISTS idx_job_listings_posted_at ON public.job_listings (posted_at DESC);
-CREATE INDEX IF NOT EXISTS idx_job_listings_platform ON public.job_listings (platform);
+CREATE INDEX IF NOT EXISTS idx_job_listings_expires_at ON public.job_listings (expires_at);
+CREATE INDEX IF NOT EXISTS idx_job_listings_is_active_expires ON public.job_listings (is_active, expires_at);
+CREATE INDEX IF NOT EXISTS idx_job_listings_primary_platform ON public.job_listings (primary_platform);
 CREATE INDEX IF NOT EXISTS idx_job_listings_company_role ON public.job_listings (company_normalized, role_normalized);
+CREATE INDEX IF NOT EXISTS idx_job_listings_verified_url ON public.job_listings (verified_apply_url);
+
+-- ==============================================================================
+-- 3B. SYNC RUNS (Ingestion & Expiration Sweeper Audit Log)
+-- ==============================================================================
+CREATE TABLE IF NOT EXISTS public.sync_runs (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  platform TEXT NOT NULL,
+  fetched_count INTEGER NOT NULL DEFAULT 0,
+  new_inserted INTEGER NOT NULL DEFAULT 0,
+  expired_deactivated INTEGER NOT NULL DEFAULT 0,
+  status TEXT NOT NULL DEFAULT 'success' CHECK (status IN ('success', 'partial', 'failed', 'skipped')),
+  error_message TEXT,
+  ran_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_sync_runs_ran_at ON public.sync_runs (ran_at DESC);
 
 -- ==============================================================================
 -- 4. APPLICATIONS (Unified Lifecycle Pipeline per Tenant)

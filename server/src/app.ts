@@ -7,7 +7,7 @@ import { db } from './db/client.js';
 import applicationRoutes from './routes/applicationRoutes.js';
 import authRoutes from './routes/authRoutes.js';
 import gmailRoutes from './routes/gmailRoutes.js';
-import jobRoutes from './routes/jobRoutes.js';
+import jobsRoutes from './routes/jobs.js';
 import profileRoutes from './routes/profileRoutes.js';
 
 export function createApp() {
@@ -36,7 +36,7 @@ export function createApp() {
 
   app.use('/api/auth', authRoutes);
   app.use('/api/profile', profileRoutes);
-  app.use('/api/jobs', jobRoutes);
+  app.use('/api/jobs', jobsRoutes);
   app.use('/api/applications', applicationRoutes);
   app.use('/api/gmail', gmailRoutes);
 

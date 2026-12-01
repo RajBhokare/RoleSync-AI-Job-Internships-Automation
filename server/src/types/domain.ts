@@ -1,5 +1,24 @@
-export type PlatformName = 'LinkedIn' | 'Internshala' | 'Unstop' | 'Indeed' | 'Glassdoor';
-export type OpportunityType = 'Internship' | 'Full-Time';
+export type PlatformSlug =
+  | 'linkedin'
+  | 'unstop'
+  | 'indeed'
+  | 'internshala'
+  | 'glassdoor'
+  | 'remotive'
+  | 'arbeitnow'
+  | 'himalayas';
+export type PlatformDisplayName =
+  | 'LinkedIn'
+  | 'Internshala'
+  | 'Unstop'
+  | 'Indeed'
+  | 'Glassdoor'
+  | 'Remotive'
+  | 'Arbeitnow'
+  | 'Himalayas';
+export type JobOpportunityType = 'internship' | 'full_time';
+export type JobWorkMode = 'remote' | 'hybrid' | 'onsite';
+
 export type ProfileOpportunityType = 'Internship' | 'Full-Time' | 'Both';
 export type WorkMode = 'Remote' | 'Hybrid' | 'On-Site';
 export type AutomationMode = 'auto_apply' | 'queue_approval';
@@ -20,6 +39,56 @@ export type EmailCategory =
   | 'REJECTION_NOTICE';
 
 export type EmailClassificationResult = EmailCategory | 'NON_CAREER_NOISE';
+
+export interface JobSource {
+  platform: PlatformSlug;
+  external_id: string;
+  apply_url: string;
+  posted_at: string;
+}
+
+export interface JobListing {
+  id: string;
+  dedupe_hash: string;
+  title: string;
+  company_name: string;
+  company_logo: string | null;
+  company_normalized: string;
+  role_normalized: string;
+  company_domain: string;
+  company_logo_color: string;
+  opportunity_type: JobOpportunityType;
+  work_mode: JobWorkMode;
+  locations: string[];
+  compensation: string;
+  compensation_monthly_equiv: number;
+  compensation_annual_equiv: number;
+  required_skills: string[];
+  min_cgpa: number | null;
+  no_active_backlogs_required: boolean;
+  eligible_batches: string[];
+  sources: JobSource[];
+  primary_platform: PlatformSlug;
+  verified_apply_url: string;
+  link_verified_at: string | null;
+  is_mock: boolean;
+  description_snippet: string;
+  posted_at: string;
+  expires_at: string;
+  is_active: boolean;
+  created_at: string;
+}
+
+export interface SyncRun {
+  id: string;
+  platform: string;
+  fetched_count: number;
+  new_inserted: number;
+  expired_deactivated: number;
+  status: 'success' | 'partial' | 'failed' | 'skipped';
+  error_message: string | null;
+  ran_at: string;
+}
 
 export interface User {
   id: string;
@@ -90,34 +159,6 @@ export interface UserProfile {
   auto_apply_paused: boolean;
   created_at: string;
   updated_at: string;
-}
-
-export interface JobListing {
-  id: string;
-  platform: PlatformName;
-  platform_job_id: string;
-  company: string;
-  company_normalized: string;
-  company_domain: string;
-  company_logo_color: string;
-  role_title: string;
-  role_normalized: string;
-  opportunity_type: OpportunityType;
-  work_mode: WorkMode;
-  location: string;
-  stipend_or_ctc_label: string;
-  compensation_monthly_equiv: number;
-  compensation_annual_equiv: number;
-  min_cgpa: number;
-  no_active_backlogs_required: boolean;
-  eligible_batches: number[];
-  required_skills: string[];
-  preferred_skills: string[];
-  description: string;
-  apply_url: string;
-  source_metadata: Record<string, unknown>;
-  posted_at: string;
-  ingested_at: string;
 }
 
 export interface EligibilityBadge {

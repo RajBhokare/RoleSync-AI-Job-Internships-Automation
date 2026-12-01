@@ -8,9 +8,88 @@ import {
   findCrossPlatformDuplicate,
   runAutoApplyForUser,
 } from '../services/autoApplyService.js';
-import type { Application, ApplicationLog, FilteredEmail, JobListing } from '../types/domain.js';
+import type {
+  Application,
+  ApplicationLog,
+  FilteredEmail,
+  JobListing,
+  JobSource,
+  PlatformSlug,
+} from '../types/domain.js';
 
 const router = Router();
+
+function formatPlatformDisplay(slug: PlatformSlug | string): string {
+  switch (slug) {
+    case 'linkedin':
+      return 'LinkedIn';
+    case 'internshala':
+      return 'Internshala';
+    case 'unstop':
+      return 'Unstop';
+    case 'indeed':
+      return 'Indeed';
+    case 'glassdoor':
+      return 'Glassdoor';
+    case 'remotive':
+      return 'Remotive';
+    case 'arbeitnow':
+      return 'Arbeitnow';
+    case 'himalayas':
+      return 'Himalayas';
+    default:
+      return slug;
+  }
+}
+
+function formatWorkModeDisplay(mode: string): string {
+  if (mode === 'remote') return 'Remote';
+  if (mode === 'hybrid') return 'Hybrid';
+  return 'On-Site';
+}
+
+function formatOppTypeDisplay(t: string): string {
+  return t === 'internship' ? 'Internship' : 'Full-Time';
+}
+
+interface JoinedAppRow extends Application {
+  primary_platform: PlatformSlug;
+  sources: JobSource[];
+  company_name: string;
+  company_domain: string;
+  company_logo_color: string;
+  company_logo: string | null;
+  title: string;
+  opportunity_type: string;
+  work_mode: string;
+  locations: string[];
+  compensation: string;
+  posted_at: string;
+  expires_at: string;
+  verified_apply_url: string;
+  description_snippet: string;
+  required_skills: string[];
+  min_cgpa: number | null;
+  eligible_batches: string[];
+  email_count?: number;
+}
+
+function mapJoinedAppForClient(row: JoinedAppRow) {
+  return {
+    ...row,
+    platform: formatPlatformDisplay(row.primary_platform),
+    primary_platform: row.primary_platform,
+    sources: row.sources || [],
+    company: row.company_name,
+    role_title: row.title,
+    opportunity_type: formatOppTypeDisplay(row.opportunity_type),
+    work_mode: formatWorkModeDisplay(row.work_mode),
+    location: (row.locations || []).join(', ') || 'Remote',
+    stipend_or_ctc_label: row.compensation,
+    apply_url: row.verified_apply_url || row.sources?.[0]?.apply_url || '#',
+    description: row.description_snippet,
+  };
+}
 
 router.get('/', requireAuth, async (req, res) => {
   try {
@@ -19,31 +98,12 @@ router.get('/', requireAuth, async (req, res) => {
     const platformFilter = typeof req.query.platform === 'string' ? req.query.platform : 'All';
     const search = typeof req.query.search === 'string' ? req.query.search.trim().toLowerCase() : '';
 
-    const { rows } = await db.query<
-      Application & {
-        platform: string;
-        company: string;
-        company_domain: string;
-        company_logo_color: string;
-        role_title: string;
-        opportunity_type: string;
-        work_mode: string;
-        location: string;
-        stipend_or_ctc_label: string;
-        apply_url: string;
-        posted_at: string;
-        description: string;
-        required_skills: string[];
-        min_cgpa: number;
-        eligible_batches: number[];
-        email_count: number;
-      }
-    >(
+    const { rows } = await db.query<JoinedAppRow>(
       `SELECT
         a.*,
-        j.platform, j.company, j.company_domain, j.company_logo_color,
-        j.role_title, j.opportunity_type, j.work_mode, j.location,
-        j.stipend_or_ctc_label, j.apply_url, j.posted_at, j.description,
+        j.primary_platform, j.sources, j.company_name, j.company_domain, j.company_logo_color,
+        j.company_logo, j.title, j.opportunity_type, j.work_mode, j.locations,
+        j.compensation, j.posted_at, j.expires_at, j.verified_apply_url, j.description_snippet,
         j.required_skills, j.min_cgpa, j.eligible_batches,
         (
           SELECT COUNT(*)::int FROM public.filtered_emails fe
@@ -56,36 +116,41 @@ router.get('/', requireAuth, async (req, res) => {
       [userId]
     );
 
-    // Compute top KPI summary counts across all active applications
+    const mappedRows = rows.map(mapJoinedAppForClient);
+
     const profileRes = await db.query(
       `SELECT * FROM public.user_profiles WHERE user_id = $1`,
       [userId]
     );
-    const todayStart = new Date();
-    todayStart.setHours(0, 0, 0, 0);
 
     const newJobsTodayRes = await db.query<{ count: string }>(
-      `SELECT COUNT(*)::text AS count FROM public.job_listings WHERE posted_at >= NOW() - INTERVAL '24 hours'`
+      `SELECT COUNT(*)::text AS count
+       FROM public.job_listings
+       WHERE is_active = TRUE AND expires_at > NOW() AND posted_at >= NOW() - INTERVAL '24 hours'`
     );
 
     const kpis = {
       newEligibleToday: parseInt(newJobsTodayRes.rows[0]?.count || '0', 10),
-      autoApplied: rows.filter((r) => r.apply_method === 'auto_apply' && r.status !== 'Discovered / Queued').length,
-      submitted: rows.filter((r) => r.status === 'Submitted').length,
-      underReviewAssessment: rows.filter((r) => r.status === 'Shortlisted / OA').length,
-      approvedOffers: rows.filter((r) => r.status === 'Approved / Offer').length,
-      rejected: rows.filter((r) => r.status === 'Rejected').length,
-      queued: rows.filter((r) => r.status === 'Discovered / Queued').length,
-      totalActive: rows.length,
+      autoApplied: mappedRows.filter(
+        (r) => r.apply_method === 'auto_apply' && r.status !== 'Discovered / Queued'
+      ).length,
+      submitted: mappedRows.filter((r) => r.status === 'Submitted').length,
+      underReviewAssessment: mappedRows.filter((r) => r.status === 'Shortlisted / OA').length,
+      approvedOffers: mappedRows.filter((r) => r.status === 'Approved / Offer').length,
+      rejected: mappedRows.filter((r) => r.status === 'Rejected').length,
+      queued: mappedRows.filter((r) => r.status === 'Discovered / Queued').length,
+      totalActive: mappedRows.length,
       autoApplyPaused: Boolean(profileRes.rows[0]?.auto_apply_paused),
     };
 
-    let filtered = rows;
+    let filtered = mappedRows;
     if (statusFilter !== 'All') {
       filtered = filtered.filter((r) => r.status === statusFilter);
     }
     if (platformFilter !== 'All') {
-      filtered = filtered.filter((r) => r.platform === platformFilter);
+      filtered = filtered.filter(
+        (r) => r.platform.toLowerCase() === platformFilter.toLowerCase()
+      );
     }
     if (search) {
       filtered = filtered.filter(
@@ -122,20 +187,20 @@ router.get('/logs', requireAuth, async (req, res) => {
 router.get('/:id', requireAuth, async (req, res) => {
   try {
     const userId = req.user!.id;
-    const appRes = await db.query<Application & JobListing>(
+    const appRes = await db.query<JoinedAppRow>(
       `SELECT a.*,
-              j.platform, j.platform_job_id, j.company, j.company_domain, j.company_logo_color,
-              j.role_title, j.opportunity_type, j.work_mode, j.location, j.stipend_or_ctc_label,
+              j.primary_platform, j.sources, j.company_name, j.company_domain, j.company_logo_color,
+              j.company_logo, j.title, j.opportunity_type, j.work_mode, j.locations, j.compensation,
               j.min_cgpa, j.no_active_backlogs_required, j.eligible_batches,
-              j.required_skills, j.preferred_skills, j.description, j.apply_url, j.posted_at
+              j.required_skills, j.verified_apply_url, j.description_snippet, j.posted_at, j.expires_at
        FROM public.applications a
        JOIN public.job_listings j ON j.id = a.job_id
        WHERE a.id = $1 AND a.user_id = $2`,
       [req.params.id, userId]
     );
 
-    const application = appRes.rows[0];
-    if (!application) {
+    const row = appRes.rows[0];
+    if (!row) {
       res.status(404).json({ error: 'Application not found' });
       return;
     }
@@ -144,18 +209,18 @@ router.get('/:id', requireAuth, async (req, res) => {
       `SELECT * FROM public.application_logs
        WHERE application_id = $1 AND user_id = $2
        ORDER BY created_at DESC`,
-      [application.id, userId]
+      [row.id, userId]
     );
 
     const emailsRes = await db.query<FilteredEmail>(
       `SELECT * FROM public.filtered_emails
        WHERE linked_application_id = $1 AND user_id = $2
        ORDER BY received_at DESC`,
-      [application.id, userId]
+      [row.id, userId]
     );
 
     res.json({
-      application,
+      application: mapJoinedAppForClient(row),
       logs: logsRes.rows,
       emails: emailsRes.rows,
     });
@@ -171,6 +236,7 @@ router.post('/apply', requireAuth, async (req, res) => {
       jobId: z.string().uuid(),
       customPitch: z.string().max(1500).optional(),
       forceDuplicate: z.boolean().optional(),
+      queueOnly: z.boolean().optional(),
     });
     const parsed = schema.safeParse(req.body);
     if (!parsed.success) {
@@ -182,7 +248,8 @@ router.post('/apply', requireAuth, async (req, res) => {
       req.user!,
       parsed.data.jobId,
       parsed.data.customPitch,
-      Boolean(parsed.data.forceDuplicate)
+      Boolean(parsed.data.forceDuplicate),
+      Boolean(parsed.data.queueOnly)
     );
     res.status(201).json(result);
   } catch (err) {
@@ -204,8 +271,10 @@ router.post('/run-auto-apply', requireAuth, async (req, res) => {
 router.post('/approve-all', requireAuth, async (req, res) => {
   try {
     const userId = req.user!.id;
-    const queuedRes = await db.query<Application & { company: string; role_title: string; platform: string }>(
-      `SELECT a.*, j.company, j.role_title, j.platform
+    const queuedRes = await db.query<
+      Application & { company_name: string; title: string; primary_platform: string }
+    >(
+      `SELECT a.*, j.company_name, j.title, j.primary_platform
        FROM public.applications a
        JOIN public.job_listings j ON j.id = a.job_id
        WHERE a.user_id = $1 AND a.status = 'Discovered / Queued'`,
@@ -240,8 +309,8 @@ router.post('/approve-all', requireAuth, async (req, res) => {
           userId,
           app.id,
           app.job_id,
-          `Batch approved & submitted ${app.role_title} at ${app.company} (${app.platform}).`,
-          JSON.stringify({ platform: app.platform }),
+          `Batch approved & submitted ${app.title} at ${app.company_name} (${app.primary_platform}).`,
+          JSON.stringify({ platform: app.primary_platform }),
         ]
       );
       approvedCount += 1;
@@ -259,8 +328,10 @@ router.post('/:id/approve', requireAuth, async (req, res) => {
     const userId = req.user!.id;
     const customPitch = typeof req.body?.customPitch === 'string' ? req.body.customPitch.trim() : '';
 
-    const appRes = await db.query<Application & { company: string; role_title: string; platform: string }>(
-      `SELECT a.*, j.company, j.role_title, j.platform
+    const appRes = await db.query<
+      Application & { company_name: string; title: string; primary_platform: string }
+    >(
+      `SELECT a.*, j.company_name, j.title, j.primary_platform
        FROM public.applications a
        JOIN public.job_listings j ON j.id = a.job_id
        WHERE a.id = $1 AND a.user_id = $2`,
@@ -280,7 +351,7 @@ router.post('/:id/approve', requireAuth, async (req, res) => {
     );
     if (dup && !req.body?.forceDuplicate) {
       res.status(409).json({
-        error: `Duplicate detected: you already have an active application for ${app.company} (${app.role_title}).`,
+        error: `Duplicate detected: you already have an active application for ${app.company_name} (${app.title}).`,
       });
       return;
     }
@@ -305,8 +376,8 @@ router.post('/:id/approve', requireAuth, async (req, res) => {
         userId,
         app.id,
         app.job_id,
-        `1-Click approved & submitted ${app.role_title} at ${app.company} (${app.platform}).`,
-        JSON.stringify({ platform: app.platform }),
+        `1-Click approved & submitted ${app.title} at ${app.company_name} (${app.primary_platform}).`,
+        JSON.stringify({ platform: app.primary_platform }),
       ]
     );
 
@@ -336,8 +407,8 @@ router.patch('/:id/status', requireAuth, async (req, res) => {
     }
 
     const userId = req.user!.id;
-    const existing = await db.query<Application & { company: string; role_title: string }>(
-      `SELECT a.*, j.company, j.role_title
+    const existing = await db.query<Application & { company_name: string; title: string }>(
+      `SELECT a.*, j.company_name, j.title
        FROM public.applications a
        JOIN public.job_listings j ON j.id = a.job_id
        WHERE a.id = $1 AND a.user_id = $2`,
@@ -366,7 +437,7 @@ router.patch('/:id/status', requireAuth, async (req, res) => {
         userId,
         current.id,
         current.job_id,
-        `Moved ${current.company} (${current.role_title}) from "${current.status}" to "${parsed.data.status}".`,
+        `Moved ${current.company_name} (${current.title}) from "${current.status}" to "${parsed.data.status}".`,
         JSON.stringify({ from: current.status, to: parsed.data.status }),
       ]
     );
@@ -378,7 +449,6 @@ router.patch('/:id/status', requireAuth, async (req, res) => {
   }
 });
 
-// Helper endpoint to preview standardized payload before applying
 router.get('/preview-payload/:jobId', requireAuth, async (req, res) => {
   try {
     const profileRes = await db.query(`SELECT * FROM public.user_profiles WHERE user_id = $1`, [

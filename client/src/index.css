@@ -5,36 +5,66 @@
 @layer base {
   html,
   body {
-    background-color: #080c14;
-    color: #f1f5f9;
-    font-family: 'Plus Jakarta Sans', 'Inter', system-ui, -apple-system, sans-serif;
+    font-family: 'Inter', system-ui, -apple-system, sans-serif;
+  }
+
+  html.dark body {
+    background-color: #09090b;
+    color: #f4f4f5;
+  }
+
+  html:not(.dark) body {
+    background-color: #fafafa;
+    color: #18181b;
   }
 }
 
 @layer utilities {
-  .glass-card {
-    @apply bg-slate-900/60 backdrop-blur-xl border border-white/10 shadow-[0_8px_32px_rgba(0,0,0,0.35)];
+  .surface-card {
+    @apply bg-white dark:bg-[#111114] border border-zinc-200 dark:border-white/[0.08] transition-colors;
   }
-  .glass-panel {
-    @apply bg-slate-900/80 backdrop-blur-2xl border border-white/10;
+  .surface-card-interactive {
+    @apply bg-white dark:bg-[#111114] border border-zinc-200 dark:border-white/[0.08] hover:bg-zinc-50/70 dark:hover:bg-[#16161B] hover:border-zinc-300 dark:hover:border-white/[0.16] transition-colors;
+  }
+  .btn-primary {
+    @apply bg-zinc-900 text-white hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-950 dark:hover:bg-white font-medium transition-colors disabled:opacity-50 disabled:pointer-events-none;
+  }
+  .btn-secondary {
+    @apply bg-zinc-100/80 dark:bg-white/[0.04] border border-zinc-200 dark:border-white/10 text-zinc-700 dark:text-zinc-200 hover:bg-zinc-200/80 dark:hover:bg-white/[0.08] font-medium transition-colors disabled:opacity-50 disabled:pointer-events-none;
+  }
+  .input-field {
+    @apply bg-white dark:bg-[#09090B] border border-zinc-200 dark:border-white/[0.1] text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400 dark:placeholder:text-zinc-500 focus:outline-none focus:border-zinc-400 dark:focus:border-white/30 transition-colors;
   }
   .tabular-nums {
     font-variant-numeric: tabular-nums;
   }
 }
 
-/* Custom sleek dark scrollbar */
+/* Shimmer scan progress bar */
+@keyframes rolesync-scan {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(250%);
+  }
+}
+.animate-scan-bar {
+  animation: rolesync-scan 1.3s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+/* Subtle custom scrollbars */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
 }
 ::-webkit-scrollbar-track {
-  background: rgba(15, 23, 42, 0.4);
+  background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: rgba(148, 163, 184, 0.22);
+  background: rgba(113, 113, 122, 0.28);
   border-radius: 9999px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(148, 163, 184, 0.38);
+  background: rgba(113, 113, 122, 0.45);
 }

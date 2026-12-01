@@ -1,4 +1,9 @@
-import type { EligibilityBadge, EligibilityBreakdown, JobListing, UserProfile } from '../types/domain.js';
+import type {
+  EligibilityBadge,
+  EligibilityBreakdown,
+  JobListing,
+  UserProfile,
+} from '../types/domain.js';
 
 const SKILL_ALIASES: Record<string, string> = {
   js: 'javascript',
@@ -35,14 +40,18 @@ export function normalizeSkill(skill: string): string {
   return SKILL_ALIASES[cleaned] || cleaned;
 }
 
+function workModeDisplay(mode: JobListing['work_mode']): string {
+  if (mode === 'remote') return 'Remote';
+  if (mode === 'hybrid') return 'Hybrid';
+  return 'On-Site';
+}
+
 export function evaluateEligibility(
   job: JobListing,
   profile: UserProfile
 ): EligibilityBreakdown {
   const userSkillsSet = new Set((profile.skills || []).map(normalizeSkill));
-
   const required = job.required_skills || [];
-  const preferred = job.preferred_skills || [];
 
   const matchedSkills: string[] = [];
   const missingSkills: string[] = [];
@@ -56,41 +65,35 @@ export function evaluateEligibility(
     }
   }
 
-  let preferredMatchedCount = 0;
-  for (const skill of preferred) {
-    const norm = normalizeSkill(skill);
-    if (userSkillsSet.has(norm)) {
-      preferredMatchedCount += 1;
-      if (!matchedSkills.includes(skill)) matchedSkills.push(skill);
-    }
-  }
-
   const userCgpa = Number(profile.cgpa || 0);
   const jobMinCgpa = Number(job.min_cgpa || 0);
   const cgpaPassed = jobMinCgpa <= 0 || userCgpa >= jobMinCgpa;
 
   const backlogPassed = !(job.no_active_backlogs_required && profile.has_active_backlogs);
 
-  const eligibleBatches = (job.eligible_batches || []).map(Number);
+  const eligibleBatches = (job.eligible_batches || []).map(Number).filter((n) => !Number.isNaN(n));
   const batchMatched =
     eligibleBatches.length === 0 || eligibleBatches.includes(Number(profile.graduation_year));
 
+  const profileOppNorm = profile.opportunity_type.toLowerCase().replace('-', '_');
   const opportunityTypeMatched =
-    profile.opportunity_type === 'Both' || profile.opportunity_type === job.opportunity_type;
+    profile.opportunity_type === 'Both' || profileOppNorm === job.opportunity_type;
 
-  const userWorkModes = new Set((profile.work_modes || []).map((w) => w.toLowerCase()));
-  const workModeMatched =
-    userWorkModes.size === 0 || userWorkModes.has(job.work_mode.toLowerCase());
+  const userWorkModes = new Set(
+    (profile.work_modes || []).map((w) => w.toLowerCase().replace('-', ''))
+  );
+  const jobWorkModeNorm = job.work_mode.toLowerCase().replace('-', '');
+  const workModeMatched = userWorkModes.size === 0 || userWorkModes.has(jobWorkModeNorm);
 
   const userCities = (profile.preferred_cities || []).map((c) => c.toLowerCase());
-  const jobLocLower = job.location.toLowerCase();
+  const jobLocLower = (job.locations || []).join(' ').toLowerCase();
   const cityAligned =
-    job.work_mode === 'Remote' ||
+    job.work_mode === 'remote' ||
     userCities.length === 0 ||
     userCities.some((c) => jobLocLower.includes(c) || c.includes('remote'));
 
   const targetRoles = (profile.target_roles || []).map((r) => r.toLowerCase());
-  const roleLower = job.role_title.toLowerCase();
+  const roleLower = job.title.toLowerCase();
   const roleAligned =
     targetRoles.length === 0 ||
     targetRoles.some((target) => {
@@ -99,16 +102,22 @@ export function evaluateEligibility(
     });
 
   let compensationMatched = true;
-  if (job.opportunity_type === 'Internship' && profile.min_stipend_monthly > 0) {
+  if (
+    job.opportunity_type === 'internship' &&
+    profile.min_stipend_monthly > 0 &&
+    job.compensation_monthly_equiv > 0
+  ) {
     compensationMatched = job.compensation_monthly_equiv >= profile.min_stipend_monthly;
-  } else if (job.opportunity_type === 'Full-Time' && profile.min_ctc_annual > 0) {
+  } else if (
+    job.opportunity_type === 'full_time' &&
+    profile.min_ctc_annual > 0 &&
+    job.compensation_annual_equiv > 0
+  ) {
     compensationMatched = job.compensation_annual_equiv >= profile.min_ctc_annual;
   }
 
-  // Weighted 0–100 score calculation
-  const reqRatio = required.length > 0 ? matchedSkills.filter((s) => required.includes(s)).length / required.length : 1;
-  const prefRatio = preferred.length > 0 ? preferredMatchedCount / preferred.length : 1;
-  const skillsScore = reqRatio * 42 + prefRatio * 8; // max 50
+  const reqRatio = required.length > 0 ? matchedSkills.length / required.length : 1;
+  const skillsScore = reqRatio * 50; // max 50
 
   const eligibilityScore =
     (cgpaPassed ? 10 : 0) +
@@ -125,7 +134,9 @@ export function evaluateEligibility(
 
   const isEligible = cgpaPassed && backlogPassed && batchMatched && opportunityTypeMatched;
   const rawScore = Math.round(skillsScore + eligibilityScore + logisticsScore + alignmentScore);
-  const matchScore = isEligible ? Math.min(100, Math.max(0, rawScore)) : Math.min(64, Math.max(10, rawScore));
+  const matchScore = isEligible
+    ? Math.min(100, Math.max(0, rawScore))
+    : Math.min(64, Math.max(10, rawScore));
 
   const badges: EligibilityBadge[] = [];
   const reasons: string[] = [];
@@ -144,14 +155,15 @@ export function evaluateEligibility(
     reasons.push(`Requires batch ${eligibleBatches.join(' or ')} (yours: ${profile.graduation_year}).`);
   }
 
+  const modeLabel = workModeDisplay(job.work_mode);
   if (workModeMatched) {
     badges.push({
-      label: job.work_mode === 'Remote' ? 'Remote Match' : `${job.work_mode} Match`,
+      label: job.work_mode === 'remote' ? 'Remote Match' : `${modeLabel} Match`,
       tone: 'indigo',
     });
-    reasons.push(`Work mode (${job.work_mode}) matches your preference.`);
+    reasons.push(`Work mode (${modeLabel}) matches your preference.`);
   } else {
-    reasons.push(`Work mode (${job.work_mode}) is outside your selected preferences.`);
+    reasons.push(`Work mode (${modeLabel}) is outside your selected preferences.`);
   }
 
   if (!cgpaPassed) {
@@ -167,8 +179,11 @@ export function evaluateEligibility(
   }
 
   if (!opportunityTypeMatched) {
-    badges.push({ label: `${job.opportunity_type} Only`, tone: 'amber' });
-    reasons.push(`Opportunity type (${job.opportunity_type}) differs from your preference (${profile.opportunity_type}).`);
+    badges.push({
+      label: job.opportunity_type === 'internship' ? 'Internship Only' : 'Full-Time Only',
+      tone: 'amber',
+    });
+    reasons.push(`Opportunity type differs from your preference (${profile.opportunity_type}).`);
   }
 
   for (const missing of missingSkills.slice(0, 2)) {
@@ -181,7 +196,7 @@ export function evaluateEligibility(
   }
 
   if (!compensationMatched) {
-    reasons.push(`Compensation (${job.stipend_or_ctc_label}) is below your target threshold.`);
+    reasons.push(`Compensation (${job.compensation}) is below your target threshold.`);
   }
 
   return {

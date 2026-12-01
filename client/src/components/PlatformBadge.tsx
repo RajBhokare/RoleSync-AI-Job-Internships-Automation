@@ -1,22 +1,69 @@
-import type { ApplicationStatus, EmailCategory, PlatformName } from '../types';
+import type { ApplicationStatus, EmailCategory, PlatformName, PlatformSlug } from '../types';
 
-const PLATFORM_STYLES: Record<PlatformName, string> = {
-  LinkedIn: 'bg-sky-500/15 text-sky-300 border-sky-500/30',
-  Internshala: 'bg-cyan-500/15 text-cyan-300 border-cyan-500/30',
-  Unstop: 'bg-indigo-500/15 text-indigo-300 border-indigo-500/30',
-  Indeed: 'bg-blue-500/15 text-blue-300 border-blue-500/30',
-  Glassdoor: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30',
+const PLATFORM_STYLES: Record<PlatformSlug, { label: string; style: string; dot: string }> = {
+  linkedin: {
+    label: 'LinkedIn',
+    style: 'bg-sky-500/15 text-sky-300 border-sky-500/30',
+    dot: 'bg-sky-400',
+  },
+  unstop: {
+    label: 'Unstop',
+    style: 'bg-indigo-500/15 text-indigo-300 border-indigo-500/30',
+    dot: 'bg-indigo-400',
+  },
+  internshala: {
+    label: 'Internshala',
+    style: 'bg-cyan-500/15 text-cyan-300 border-cyan-500/30',
+    dot: 'bg-cyan-400',
+  },
+  indeed: {
+    label: 'Indeed',
+    style: 'bg-blue-500/15 text-blue-300 border-blue-500/30',
+    dot: 'bg-blue-400',
+  },
+  glassdoor: {
+    label: 'Glassdoor',
+    style: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30',
+    dot: 'bg-emerald-400',
+  },
+  remotive: {
+    label: 'Remotive',
+    style: 'bg-teal-500/15 text-teal-300 border-teal-500/30',
+    dot: 'bg-teal-400',
+  },
+  arbeitnow: {
+    label: 'Arbeitnow',
+    style: 'bg-violet-500/15 text-violet-300 border-violet-500/30',
+    dot: 'bg-violet-400',
+  },
+  himalayas: {
+    label: 'Himalayas',
+    style: 'bg-amber-500/15 text-amber-300 border-amber-500/30',
+    dot: 'bg-amber-400',
+  },
 };
 
-export function PlatformBadge({ platform }: { platform: PlatformName }) {
+export function normalizePlatformSlug(platform: PlatformName | PlatformSlug | string): PlatformSlug {
+  const lower = platform.toLowerCase();
+  if (lower === 'linkedin') return 'linkedin';
+  if (lower === 'unstop') return 'unstop';
+  if (lower === 'internshala') return 'internshala';
+  if (lower === 'indeed') return 'indeed';
+  if (lower === 'remotive') return 'remotive';
+  if (lower === 'arbeitnow') return 'arbeitnow';
+  if (lower === 'himalayas') return 'himalayas';
+  return 'glassdoor';
+}
+
+export function PlatformBadge({ platform }: { platform: PlatformName | PlatformSlug | string }) {
+  const slug = normalizePlatformSlug(platform);
+  const meta = PLATFORM_STYLES[slug];
   return (
     <span
-      className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold tracking-wide border ${
-        PLATFORM_STYLES[platform] || 'bg-slate-800 text-slate-300 border-white/10'
-      }`}
+      className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold tracking-wide border ${meta.style}`}
     >
-      <span className="w-1.5 h-1.5 rounded-full bg-current opacity-85" />
-      {platform}
+      <span className={`w-1.5 h-1.5 rounded-full ${meta.dot}`} />
+      {meta.label}
     </span>
   );
 }

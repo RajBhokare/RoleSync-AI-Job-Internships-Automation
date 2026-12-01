@@ -3,7 +3,8 @@ import { env } from '../config/env.js';
 import { db } from '../db/client.js';
 import { runAutoApplyForAllActiveUsers } from '../services/autoApplyService.js';
 import { syncUserGmail } from '../services/gmailSyncService.js';
-import { jobIngestionService } from '../services/jobIngestionService.js';
+import { runExpirationSweep } from '../services/ingestion/expirationSweeper.js';
+import { jobIngestionOrchestrator } from '../services/ingestion/jobIngestionOrchestrator.js';
 
 let started = false;
 
@@ -11,15 +12,27 @@ export function startBackgroundWorkers(): void {
   if (started || !env.ENABLE_CRON_WORKERS) return;
   started = true;
 
-  if (cron.validate(env.JOB_POLL_CRON)) {
-    cron.schedule(env.JOB_POLL_CRON, async () => {
+  // Non-expired guarantee: sweep expired listings every 30 minutes
+  if (cron.validate(env.JOB_SWEEP_CRON)) {
+    cron.schedule(env.JOB_SWEEP_CRON, async () => {
       try {
-        const { inserted } = await jobIngestionService.pollAllPlatforms(1);
-        if (inserted.length > 0) {
-          await runAutoApplyForAllActiveUsers(inserted.map((j) => j.id));
+        await runExpirationSweep(true);
+      } catch (err) {
+        console.error('Cron expiration sweep error:', err);
+      }
+    });
+  }
+
+  // Incremental multi-platform ingestion every 2 hours
+  if (cron.validate(env.JOB_INGEST_CRON)) {
+    cron.schedule(env.JOB_INGEST_CRON, async () => {
+      try {
+        const summary = await jobIngestionOrchestrator.runFullSync({ includeLiveAdapters: true });
+        if (summary.insertedJobIds.length > 0) {
+          await runAutoApplyForAllActiveUsers(summary.insertedJobIds);
         }
       } catch (err) {
-        console.error('Cron job poll error:', err);
+        console.error('Cron job ingestion error:', err);
       }
     });
   }
