@@ -1,0 +1,332 @@
+import { db } from '../db/client.js';
+import type {
+  Application,
+  EligibilityBreakdown,
+  JobListing,
+  User,
+  UserProfile,
+} from '../types/domain.js';
+import { evaluateEligibility } from './eligibilityEngine.js';
+import { generateTailoredPitch } from './pitchService.js';
+
+export function buildStandardApplicationPayload(
+  user: User,
+  profile: UserProfile,
+  job: JobListing,
+  tailoredPitch: string
+): Record<string, unknown> {
+  return {
+    targetPlatform: job.platform,
+    externalJobId: job.platform_job_id,
+    company: job.company,
+    roleTitle: job.role_title,
+    candidate: {
+      fullName: user.full_name,
+      email: user.email,
+      phone: profile.phone,
+      degree: profile.degree,
+      branch: profile.branch,
+      currentYear: profile.current_year,
+      graduationYear: profile.graduation_year,
+      cgpa: Number(profile.cgpa),
+      hasActiveBacklogs: profile.has_active_backlogs,
+      skills: profile.skills,
+      githubUrl: profile.github_url,
+      linkedinUrl: profile.linkedin_url,
+      portfolioUrl: profile.portfolio_url,
+    },
+    resume: {
+      filename: profile.resume_filename || 'profile_resume.pdf',
+      version: profile.resume_version || 1,
+      storagePath: profile.resume_storage_path || null,
+    },
+    coverPitch: tailoredPitch,
+    submittedVia: 'ApplyPulse Automation Engine',
+  };
+}
+
+export async function findCrossPlatformDuplicate(
+  userId: string,
+  companyNormalized: string,
+  roleNormalized: string,
+  excludeJobId?: string
+): Promise<Application | null> {
+  const { rows } = await db.query<Application>(
+    `SELECT * FROM public.applications
+     WHERE user_id = $1
+       AND company_normalized = $2
+       AND role_normalized = $3
+       AND status IN ('Submitted', 'Shortlisted / OA', 'Approved / Offer')
+       AND ($4::uuid IS NULL OR job_id <> $4::uuid)
+     LIMIT 1`,
+    [userId, companyNormalized, roleNormalized, excludeJobId ?? null]
+  );
+  return rows[0] || null;
+}
+
+export async function runAutoApplyForUser(
+  userId: string,
+  targetJobIds?: string[]
+): Promise<{ autoAppliedCount: number; queuedCount: number; skippedDuplicates: number }> {
+  const userRes = await db.query<User>(
+    `SELECT id, email, full_name, avatar_url, auth_provider, onboarding_completed, created_at, updated_at
+     FROM public.users WHERE id = $1`,
+    [userId]
+  );
+  const user = userRes.rows[0];
+  if (!user) return { autoAppliedCount: 0, queuedCount: 0, skippedDuplicates: 0 };
+
+  const profileRes = await db.query<UserProfile>(
+    `SELECT * FROM public.user_profiles WHERE user_id = $1`,
+    [userId]
+  );
+  const profile = profileRes.rows[0];
+  if (!profile) return { autoAppliedCount: 0, queuedCount: 0, skippedDuplicates: 0 };
+
+  const jobsQuery = targetJobIds && targetJobIds.length > 0
+    ? await db.query<JobListing>(
+        `SELECT * FROM public.job_listings WHERE id = ANY($1::uuid[]) ORDER BY posted_at DESC`,
+        [targetJobIds]
+      )
+    : await db.query<JobListing>(
+        `SELECT * FROM public.job_listings ORDER BY posted_at DESC LIMIT 30`
+      );
+
+  let autoAppliedCount = 0;
+  let queuedCount = 0;
+  let skippedDuplicates = 0;
+
+  for (const job of jobsQuery.rows) {
+    const existing = await db.query<Application>(
+      `SELECT * FROM public.applications WHERE user_id = $1 AND job_id = $2`,
+      [userId, job.id]
+    );
+    if (existing.rows[0]) continue;
+
+    const eligibility: EligibilityBreakdown = evaluateEligibility(job, profile);
+    if (!eligibility.isEligible) continue;
+
+    const shouldAutoApply =
+      profile.automation_mode === 'auto_apply' &&
+      !profile.auto_apply_paused &&
+      eligibility.matchScore >= Number(profile.auto_apply_threshold || 85);
+
+    const shouldQueue = eligibility.matchScore >= 60;
+
+    if (!shouldAutoApply && !shouldQueue) continue;
+
+    const duplicate = await findCrossPlatformDuplicate(
+      userId,
+      job.company_normalized,
+      job.role_normalized,
+      job.id
+    );
+
+    if (duplicate && shouldAutoApply) {
+      skippedDuplicates += 1;
+      await db.query(
+        `INSERT INTO public.application_logs (user_id, application_id, job_id, event_type, message, metadata)
+         VALUES ($1, $2, $3, 'duplicate_skipped', $4, $5::jsonb)`,
+        [
+          userId,
+          duplicate.id,
+          job.id,
+          `Skipped auto-apply for ${job.company} (${job.role_title}) on ${job.platform}: already active via another platform.`,
+          JSON.stringify({ platform: job.platform, existingStatus: duplicate.status }),
+        ]
+      );
+      continue;
+    }
+
+    const pitch = await generateTailoredPitch(user, profile, job, eligibility);
+    const payload = buildStandardApplicationPayload(user, profile, job, pitch);
+
+    if (shouldAutoApply) {
+      const { rows } = await db.query<Application>(
+        `INSERT INTO public.applications (
+          user_id, job_id, company_normalized, role_normalized, status, apply_method,
+          match_score, is_eligible, eligibility_breakdown, tailored_pitch, application_payload,
+          resume_filename, resume_version, applied_at, last_status_change_at
+        ) VALUES (
+          $1, $2, $3, $4, 'Submitted', 'auto_apply',
+          $5, $6, $7::jsonb, $8, $9::jsonb,
+          $10, $11, NOW(), NOW()
+        )
+        ON CONFLICT (user_id, job_id) DO NOTHING
+        RETURNING *`,
+        [
+          userId,
+          job.id,
+          job.company_normalized,
+          job.role_normalized,
+          eligibility.matchScore,
+          eligibility.isEligible,
+          JSON.stringify(eligibility),
+          pitch,
+          JSON.stringify(payload),
+          profile.resume_filename || 'profile_resume.pdf',
+          profile.resume_version || 1,
+        ]
+      );
+      if (rows[0]) {
+        autoAppliedCount += 1;
+        await db.query(
+          `INSERT INTO public.application_logs (user_id, application_id, job_id, event_type, message, metadata)
+           VALUES ($1, $2, $3, 'auto_applied', $4, $5::jsonb)`,
+          [
+            userId,
+            rows[0].id,
+            job.id,
+            `Auto-applied to ${job.role_title} at ${job.company} (${job.platform}) with ${eligibility.matchScore}% match.`,
+            JSON.stringify({ matchScore: eligibility.matchScore, platform: job.platform }),
+          ]
+        );
+      }
+    } else if (shouldQueue && !duplicate) {
+      const { rows } = await db.query<Application>(
+        `INSERT INTO public.applications (
+          user_id, job_id, company_normalized, role_normalized, status, apply_method,
+          match_score, is_eligible, eligibility_breakdown, tailored_pitch, application_payload,
+          resume_filename, resume_version, applied_at, last_status_change_at
+        ) VALUES (
+          $1, $2, $3, $4, 'Discovered / Queued', 'one_click',
+          $5, $6, $7::jsonb, $8, $9::jsonb,
+          $10, $11, NULL, NOW()
+        )
+        ON CONFLICT (user_id, job_id) DO NOTHING
+        RETURNING *`,
+        [
+          userId,
+          job.id,
+          job.company_normalized,
+          job.role_normalized,
+          eligibility.matchScore,
+          eligibility.isEligible,
+          JSON.stringify(eligibility),
+          pitch,
+          JSON.stringify(payload),
+          profile.resume_filename || 'profile_resume.pdf',
+          profile.resume_version || 1,
+        ]
+      );
+      if (rows[0]) {
+        queuedCount += 1;
+        await db.query(
+          `INSERT INTO public.application_logs (user_id, application_id, job_id, event_type, message, metadata)
+           VALUES ($1, $2, $3, 'queued', $4, $5::jsonb)`,
+          [
+            userId,
+            rows[0].id,
+            job.id,
+            `Queued ${job.role_title} at ${job.company} (${job.platform}) for 1-click review (${eligibility.matchScore}% match).`,
+            JSON.stringify({ matchScore: eligibility.matchScore, platform: job.platform }),
+          ]
+        );
+      }
+    }
+  }
+
+  return { autoAppliedCount, queuedCount, skippedDuplicates };
+}
+
+export async function runAutoApplyForAllActiveUsers(jobIds?: string[]): Promise<void> {
+  const { rows } = await db.query<{ id: string }>(
+    `SELECT id FROM public.users WHERE onboarding_completed = TRUE`
+  );
+  for (const row of rows) {
+    await runAutoApplyForUser(row.id, jobIds);
+  }
+}
+
+export async function applyToJobOneClick(
+  user: User,
+  jobId: string,
+  customPitch?: string,
+  forceApplyDuplicate = false
+): Promise<{ application: Application; duplicateWarning?: string }> {
+  const profileRes = await db.query<UserProfile>(
+    `SELECT * FROM public.user_profiles WHERE user_id = $1`,
+    [user.id]
+  );
+  const profile = profileRes.rows[0];
+  if (!profile) throw new Error('User profile not found');
+
+  const jobRes = await db.query<JobListing>(`SELECT * FROM public.job_listings WHERE id = $1`, [
+    jobId,
+  ]);
+  const job = jobRes.rows[0];
+  if (!job) throw new Error('Job listing not found');
+
+  if (!forceApplyDuplicate) {
+    const dup = await findCrossPlatformDuplicate(
+      user.id,
+      job.company_normalized,
+      job.role_normalized,
+      job.id
+    );
+    if (dup) {
+      const err = new Error(
+        `You already applied to ${job.company} (${job.role_title}) on another platform.`
+      ) as Error & { statusCode?: number };
+      err.statusCode = 409;
+      throw err;
+    }
+  }
+
+  const eligibility = evaluateEligibility(job, profile);
+  const pitch = customPitch?.trim() || (await generateTailoredPitch(user, profile, job, eligibility));
+  const payload = buildStandardApplicationPayload(user, profile, job, pitch);
+
+  const { rows } = await db.query<Application>(
+    `INSERT INTO public.applications (
+      user_id, job_id, company_normalized, role_normalized, status, apply_method,
+      match_score, is_eligible, eligibility_breakdown, tailored_pitch, application_payload,
+      resume_filename, resume_version, applied_at, last_status_change_at
+    ) VALUES (
+      $1, $2, $3, $4, 'Submitted', 'one_click',
+      $5, $6, $7::jsonb, $8, $9::jsonb,
+      $10, $11, NOW(), NOW()
+    )
+    ON CONFLICT (user_id, job_id) DO UPDATE SET
+      status = 'Submitted',
+      apply_method = 'one_click',
+      match_score = EXCLUDED.match_score,
+      is_eligible = EXCLUDED.is_eligible,
+      eligibility_breakdown = EXCLUDED.eligibility_breakdown,
+      tailored_pitch = EXCLUDED.tailored_pitch,
+      application_payload = EXCLUDED.application_payload,
+      resume_filename = EXCLUDED.resume_filename,
+      resume_version = EXCLUDED.resume_version,
+      applied_at = COALESCE(public.applications.applied_at, NOW()),
+      last_status_change_at = NOW()
+    RETURNING *`,
+    [
+      user.id,
+      job.id,
+      job.company_normalized,
+      job.role_normalized,
+      eligibility.matchScore,
+      eligibility.isEligible,
+      JSON.stringify(eligibility),
+      pitch,
+      JSON.stringify(payload),
+      profile.resume_filename || 'profile_resume.pdf',
+      profile.resume_version || 1,
+    ]
+  );
+
+  const application = rows[0];
+  await db.query(
+    `INSERT INTO public.application_logs (user_id, application_id, job_id, event_type, message, metadata)
+     VALUES ($1, $2, $3, 'manual_applied', $4, $5::jsonb)`,
+    [
+      user.id,
+      application.id,
+      job.id,
+      `1-Click Applied to ${job.role_title} at ${job.company} (${job.platform}).`,
+      JSON.stringify({ matchScore: eligibility.matchScore, platform: job.platform }),
+    ]
+  );
+
+  return { application };
+}
